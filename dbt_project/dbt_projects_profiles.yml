@@ -1,0 +1,19 @@
+# Profile used when dbt runs INSIDE Snowflake (dbt Projects on Snowflake).
+# Snowflake reads this file in preference to profiles.yml; the local dbt CLI
+# keeps using profiles.yml (key-pair auth from env vars).
+#
+# Inside Snowflake the connection is implicit, so account and user are
+# required placeholders. The role and warehouse below must match what the
+# task owner (RL_DATA_ENGINEER) can use.
+fintech_demo:
+  target: prod
+  outputs:
+    prod:
+      type: snowflake
+      account: "not needed"
+      user: "not needed"
+      role: RL_DATA_ENGINEER
+      warehouse: WH_DBT_M
+      database: FINTECH_PROD
+      schema: SILVER
+      threads: 8

@@ -22,6 +22,7 @@ locals {
     SILVER = "Cleansed and joined layer."
     GOLD   = "Business-level aggregations."
     GOV    = "Row access policies, masking policies and tags."
+    OPS    = "Operational objects: Git repository, dbt project object and scheduling tasks."
   }
 
   # Flattened map keyed "PROD.BRONZE", "DEV.GOV", ...

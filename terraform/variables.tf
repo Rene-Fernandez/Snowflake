@@ -51,3 +51,9 @@ variable "analytics_max_clusters" {
   type        = number
   default     = 3
 }
+
+variable "git_allowed_prefix" {
+  description = "HTTPS URL prefix Snowflake may clone from for native dbt execution (account or organization URL on GitHub)."
+  type        = string
+  default     = "https://github.com/Rene-Fernandez"
+}
