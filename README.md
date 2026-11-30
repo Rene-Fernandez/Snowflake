@@ -97,3 +97,29 @@ terraform apply
 
 - All code, comments, documentation and schemas are in English.
 - No secrets in the repository.
+
+## Running against Snowflake (local machine)
+
+The Snowflake-touching steps run in your own terminal; they cannot run from the Claude workspace.
+
+1. Generate a key pair for `SVC_DBT_EXEC`, stored outside the repo:
+
+   ```bash
+   mkdir -p ~/.snowflake && chmod 700 ~/.snowflake
+   openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out ~/.snowflake/svc_dbt_exec_key.p8 -nocrypt
+   chmod 600 ~/.snowflake/svc_dbt_exec_key.p8
+   openssl rsa -in ~/.snowflake/svc_dbt_exec_key.p8 -pubout -out ~/.snowflake/svc_dbt_exec_key.pub
+   grep -v "PUBLIC KEY" ~/.snowflake/svc_dbt_exec_key.pub | tr -d '\n'   # public key body
+   ```
+
+2. Register the public key. Preferred: set `dbt_public_key` in `terraform/terraform.tfvars` and re-apply, so Terraform stays the source of truth. Alternative: `ALTER USER SVC_DBT_EXEC SET RSA_PUBLIC_KEY = '<body>';` (this causes Terraform drift).
+3. In `.env`, set `SNOWFLAKE_USER=SVC_DBT_EXEC` and `SNOWFLAKE_PRIVATE_KEY_PATH` to the `.p8` file.
+4. Run:
+
+   ```bash
+   make setup    # creates .venv and installs dbt-snowflake
+   make check    # preflight: .env, key permissions and location, tools
+   make dbt-debug
+   ```
+
+Other targets: `make dbt-run`, `make dbt-test`, `make tf-validate`, `make tf-plan`.
