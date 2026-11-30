@@ -1,18 +1,11 @@
 # =====================================================================
 # users.tf
-# Both users are service users (TYPE = SERVICE): password login is not
+# SVC_DBT_EXEC is a service user (TYPE = SERVICE): password login is not
 # possible, so key-pair authentication is enforced.
+#
+# The bootstrap admin user (SVC_ADMIN, ACCOUNTADMIN) is created manually and
+# deliberately NOT managed here: it is the identity Terraform itself runs as.
 # =====================================================================
-
-resource "snowflake_service_user" "rene_admin" {
-  provider = snowflake.securityadmin
-
-  name              = "RENE_ADMIN"
-  comment           = "Master architect service account. Key-pair auth only."
-  default_role      = snowflake_account_role.sysadmin_fintech.name
-  default_warehouse = snowflake_warehouse.this["WH_SECURITY_XS"].name
-  rsa_public_key    = var.admin_public_key
-}
 
 resource "snowflake_service_user" "svc_dbt_exec" {
   provider = snowflake.securityadmin
@@ -28,25 +21,6 @@ resource "snowflake_service_user" "svc_dbt_exec" {
 # ---------------------------------------------------------------------
 # Role assignments
 # ---------------------------------------------------------------------
-resource "snowflake_grant_account_role" "rene_admin_fintech" {
-  provider  = snowflake.securityadmin
-  role_name = snowflake_account_role.sysadmin_fintech.name
-  user_name = snowflake_service_user.rene_admin.name
-}
-
-# Only ACCOUNTADMIN can grant the system roles ACCOUNTADMIN / SECURITYADMIN.
-resource "snowflake_grant_account_role" "rene_admin_accountadmin" {
-  provider  = snowflake.admin
-  role_name = "ACCOUNTADMIN"
-  user_name = snowflake_service_user.rene_admin.name
-}
-
-resource "snowflake_grant_account_role" "rene_admin_securityadmin" {
-  provider  = snowflake.admin
-  role_name = "SECURITYADMIN"
-  user_name = snowflake_service_user.rene_admin.name
-}
-
 resource "snowflake_grant_account_role" "svc_dbt_exec_engineer" {
   provider  = snowflake.securityadmin
   role_name = snowflake_account_role.data_engineer.name

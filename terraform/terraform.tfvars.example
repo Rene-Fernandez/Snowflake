@@ -3,8 +3,7 @@
 # Example to produce the value from rsa_key.pub:
 #   grep -v "PUBLIC KEY" rsa_key.pub | tr -d '\n'
 
-admin_public_key = "REPLACE_WITH_RENE_ADMIN_PUBLIC_KEY_BODY"
-dbt_public_key   = "REPLACE_WITH_SVC_DBT_EXEC_PUBLIC_KEY_BODY"
+dbt_public_key ="REPLACE_WITH_SVC_DBT_EXEC_PUBLIC_KEY_BODY"
 
 # Optional overrides (defaults shown)
 # prod_data_retention_days       = 7

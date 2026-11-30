@@ -40,7 +40,7 @@ RL_GOVERNANCE_ADMIN ------------------> RL_SYSADMIN_FINTECH
 | `RL_DATA_ANALYST` | Read-only on Silver and Gold, subject to masking |
 | `RL_GOVERNANCE_ADMIN` | Owns policies and tags in `GOV` |
 
-**Users:** `RENE_ADMIN` (architect) and `SVC_DBT_EXEC` (dbt execution). Both are service users and authenticate with key-pair only.
+**Users:** `SVC_DBT_EXEC` (dbt execution, managed by Terraform) and `SVC_ADMIN` (bootstrap admin with `ACCOUNTADMIN`, created manually and used by Terraform; not managed by it). Both are service users and authenticate with key-pair only.
 
 ## Getting started
 
@@ -65,7 +65,7 @@ cd terraform
 cp terraform.tfvars.example terraform.tfvars   # paste the two public key bodies
 ```
 
-The first apply must run as an existing user that has key-pair auth registered and can use `ACCOUNTADMIN` (set `SNOWFLAKE_USER` accordingly). After the apply, switch to `RENE_ADMIN`.
+Terraform runs as the bootstrap admin: `make tf-plan` authenticates as `SNOWFLAKE_ADMIN` using `SNOWFLAKE_PV_ADMIN_KEY_PATH` from `.env`. Create that user manually (key-pair, `ACCOUNTADMIN`) before the first apply. If `SVC_DBT_EXEC` already exists, import it first: `terraform import snowflake_service_user.svc_dbt_exec SVC_DBT_EXEC`.
 
 ### 3. Plan and apply
 

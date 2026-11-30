@@ -11,7 +11,7 @@
 -- Snowflake CLI from the REPOSITORY ROOT, e.g.
 --       snow sql -f scripts/01_ingest_raw_data.sql
 -- (Snowsight worksheets cannot execute PUT.) Authenticate as SVC_DBT_EXEC
--- or RENE_ADMIN using key-pair auth, never a password.
+-- or SVC_ADMIN using key-pair auth, never a password.
 -- =====================================================================
 
 USE ROLE RL_DATA_ENGINEER;

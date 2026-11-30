@@ -2,16 +2,6 @@
 # variables.tf
 # =====================================================================
 
-variable "admin_public_key" {
-  description = "RSA public key for RENE_ADMIN: base64 body on ONE line, without the BEGIN/END PUBLIC KEY lines."
-  type        = string
-
-  validation {
-    condition     = !can(regex("-----", var.admin_public_key)) && !can(regex("\\s", var.admin_public_key))
-    error_message = "Provide the key body only: no BEGIN/END lines, no spaces or line breaks."
-  }
-}
-
 variable "dbt_public_key" {
   description = "RSA public key for SVC_DBT_EXEC: base64 body on ONE line, without the BEGIN/END PUBLIC KEY lines."
   type        = string
