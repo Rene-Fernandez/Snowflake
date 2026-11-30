@@ -1,0 +1,99 @@
+# Snowflake Fintech Demo
+
+An enterprise-grade Fintech data platform built entirely inside Snowflake: no external ETL/ELT tools or orchestrators. The data lifecycle, from ingestion to governance, runs natively, with `dbt` executing inside Snowflake. Foundational infrastructure is managed as code with Terraform.
+
+## Scenario
+
+A generic Fintech domain: credit card transactions, banking ledgers, customer profiles and risk analytics.
+
+## Architecture
+
+| Layer | Schema | Purpose |
+|-------|--------|---------|
+| Raw | `BRONZE` | Raw ingestion |
+| Cleansed | `SILVER` | Cleansed and joined data |
+| Business | `GOLD` | Business-level aggregations |
+| Governance | `GOV` | Row access policies, masking policies, tags |
+
+**Databases:** `FINTECH_PROD` (production) and `FINTECH_DEV` (development).
+
+**Warehouses**
+
+| Warehouse | Size | Auto-suspend | Use |
+|-----------|------|--------------|-----|
+| `WH_INGESTION_XS` | XS | 60s | Loading raw files |
+| `WH_DBT_M` | M | 60s | Heavy transformation (dbt) |
+| `WH_ANALYTICS_L` | L, 1-3 clusters | 60s | BI consumption |
+| `WH_SECURITY_XS` | XS | 60s | Admin and governance tasks |
+
+**Role hierarchy**
+
+```
+RL_DATA_ANALYST -> RL_DATA_ENGINEER -> RL_SYSADMIN_FINTECH -> SYSADMIN
+RL_GOVERNANCE_ADMIN ------------------> RL_SYSADMIN_FINTECH
+```
+
+| Role | Responsibility |
+|------|----------------|
+| `RL_SYSADMIN_FINTECH` | Owns databases and warehouses |
+| `RL_DATA_ENGINEER` | Read/write on Bronze, Silver, Gold; executes dbt |
+| `RL_DATA_ANALYST` | Read-only on Silver and Gold, subject to masking |
+| `RL_GOVERNANCE_ADMIN` | Owns policies and tags in `GOV` |
+
+**Users:** `RENE_ADMIN` (architect) and `SVC_DBT_EXEC` (dbt execution). Both are service users and authenticate with key-pair only.
+
+## Getting started
+
+### 1. Generate key pairs (keep private keys outside the repo)
+
+```bash
+# Repeat for each user, using a different file name
+openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8 -nocrypt
+openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
+```
+
+The `.gitignore` excludes `.env`, `*.p8`, `*.pem`, Terraform state and `*.tfvars`.
+
+### 2. Configure the environment
+
+```bash
+cp .env.example .env                       # set the key path and session user
+set -a; source .env; set +a
+export SNOWFLAKE_PRIVATE_KEY="$(cat "$SNOWFLAKE_PRIVATE_KEY_PATH")"
+
+cd terraform
+cp terraform.tfvars.example terraform.tfvars   # paste the two public key bodies
+```
+
+The first apply must run as an existing user that has key-pair auth registered and can use `ACCOUNTADMIN` (set `SNOWFLAKE_USER` accordingly). After the apply, switch to `RENE_ADMIN`.
+
+### 3. Plan and apply
+
+```bash
+terraform init
+terraform validate
+terraform plan
+terraform apply
+```
+
+**Bootstrap note.** The `fintech` provider alias connects as `RL_SYSADMIN_FINTECH`, which Terraform itself creates. If the first plan or apply fails with a role-not-found error, create the roles first and then apply everything:
+
+```bash
+terraform apply -target=snowflake_grant_account_role.fintech_to_sysadmin \
+                -target=snowflake_grant_privileges_to_account_role.fintech_account
+terraform apply
+```
+
+## Roadmap
+
+1. Terraform foundation: roles, warehouses, databases, schemas, users
+2. Mock Fintech data generation (BRONZE)
+3. dbt project executed natively in Snowflake
+4. Governance: masking policies, row access policies, tags (`GOV`)
+5. FinOps: resource monitors, multi-cluster scaling
+6. Resilience: Time Travel, Undrop, zero-copy cloning
+
+## Repository conventions
+
+- All code, comments, documentation and schemas are in English.
+- No secrets in the repository.

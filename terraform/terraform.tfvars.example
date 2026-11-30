@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+# Public keys only: base64 body on ONE line, without BEGIN/END PUBLIC KEY lines.
+# Example to produce the value from rsa_key.pub:
+#   grep -v "PUBLIC KEY" rsa_key.pub | tr -d '\n'
+
+admin_public_key = "REPLACE_WITH_RENE_ADMIN_PUBLIC_KEY_BODY"
+dbt_public_key   = "REPLACE_WITH_SVC_DBT_EXEC_PUBLIC_KEY_BODY"
+
+# Optional overrides (defaults shown)
+# prod_data_retention_days       = 7
+# dev_data_retention_days        = 1
+# warehouse_auto_suspend_seconds = 60
+# analytics_min_clusters         = 1
+# analytics_max_clusters         = 3
