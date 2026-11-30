@@ -1,0 +1,20 @@
+# Key-pair authentication only. Sensitive values come from environment
+# variables (see ../.env.example); nothing secret is stored here.
+#
+# Run from the repository root after loading .env:
+#   dbt debug --project-dir dbt_project --profiles-dir dbt_project
+
+fintech_demo:
+  target: prod
+  outputs:
+    prod:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user: "{{ env_var('SNOWFLAKE_USER') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH') }}"
+      role: RL_DATA_ENGINEER
+      warehouse: WH_DBT_M
+      database: FINTECH_PROD
+      schema: SILVER
+      threads: 4
+      client_session_keep_alive: false

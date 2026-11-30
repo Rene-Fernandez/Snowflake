@@ -1,0 +1,26 @@
+name: fintech_demo
+version: "1.0.0"
+config-version: 2
+
+# Connection settings live in profiles.yml (profile of the same name).
+profile: fintech_demo
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+
+clean-targets:
+  - target
+  - dbt_packages
+
+# Medallion mapping: staging models land in SILVER, marts in GOLD.
+# BRONZE holds the raw tables and is referenced as a dbt source.
+models:
+  fintech_demo:
+    staging:
+      +materialized: view
+      +schema: SILVER
+    marts:
+      +materialized: table
+      +schema: GOLD
