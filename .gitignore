@@ -46,3 +46,6 @@ connections.toml
 Thumbs.db
 .idea/
 .vscode/
+
+# dbt local user id
+.user.yml

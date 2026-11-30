@@ -9,15 +9,18 @@ models:
       - name: customer_segment
         tests:
           - accepted_values:
-              values: [AFFLUENT, MASS_MARKET, PREMIUM, SMALL_BUSINESS]
+              arguments:
+                values: [AFFLUENT, MASS_MARKET, PREMIUM, SMALL_BUSINESS]
       - name: kyc_status
         tests:
           - accepted_values:
-              values: [EXPIRED, PENDING, REJECTED, VERIFIED]
+              arguments:
+                values: [EXPIRED, PENDING, REJECTED, VERIFIED]
       - name: risk_rating
         tests:
           - accepted_values:
-              values: [HIGH, LOW, MEDIUM]
+              arguments:
+                values: [HIGH, LOW, MEDIUM]
 
   - name: stg_transactions
     description: Cleansed card transactions, one row per transaction.
@@ -28,15 +31,18 @@ models:
         tests:
           - not_null
           - relationships:
-              to: ref('stg_customers')
-              field: customer_id
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: status
         tests:
           - accepted_values:
-              values: [COMPLETED, DECLINED, PENDING, REVERSED]
+              arguments:
+                values: [COMPLETED, DECLINED, PENDING, REVERSED]
       - name: channel
         tests:
           - accepted_values:
-              values: [ATM, MOBILE_WALLET, ONLINE, POS]
+              arguments:
+                values: [ATM, MOBILE_WALLET, ONLINE, POS]
       - name: amount
         tests: [not_null]

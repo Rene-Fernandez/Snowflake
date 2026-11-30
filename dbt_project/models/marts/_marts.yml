@@ -17,8 +17,9 @@ models:
       - name: customer_id
         tests:
           - relationships:
-              to: ref('dim_customers')
-              field: customer_id
+              arguments:
+                to: ref('dim_customers')
+                field: customer_id
 
   - name: agg_daily_category_spend
     description: Daily completed spend and fraud rate by merchant category.
