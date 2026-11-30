@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: dim_customers
+    description: Customer dimension with transaction activity and risk flag.
+    columns:
+      - name: customer_id
+        tests: [not_null, unique]
+      - name: total_spend
+        tests: [not_null]
+
+  - name: fct_transactions
+    description: Transaction fact enriched with customer attributes.
+    columns:
+      - name: transaction_id
+        tests: [not_null, unique]
+      - name: customer_id
+        tests:
+          - relationships:
+              to: ref('dim_customers')
+              field: customer_id
+
+  - name: agg_daily_category_spend
+    description: Daily completed spend and fraud rate by merchant category.
+    tests:
+      - unique:
+          column_name: "transaction_date || '|' || merchant_category"
+
+  - name: agg_customer_risk_summary
+    description: Customer risk rollup by segment and rating.
+    tests:
+      - unique:
+          column_name: "customer_segment || '|' || risk_rating"

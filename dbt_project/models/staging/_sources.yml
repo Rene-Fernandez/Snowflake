@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: Raw ingestion layer loaded from mock CSV files.
+    database: FINTECH_PROD
+    schema: BRONZE
+    loaded_at_field: _LOADED_AT
+    freshness:
+      warn_after: {count: 7, period: day}
+    tables:
+      - name: customers_raw
+        identifier: CUSTOMERS_RAW
+        description: Raw customer profiles. Contains sensitive columns (EMAIL, PHONE_NUMBER, DATE_OF_BIRTH, NATIONAL_ID).
+        columns:
+          - name: customer_id
+            tests: [not_null, unique]
+      - name: transactions_raw
+        identifier: TRANSACTIONS_RAW
+        description: Raw card transactions. Contains sensitive column CARD_NUMBER.
+        columns:
+          - name: transaction_id
+            tests: [not_null, unique]

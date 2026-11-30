@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: Cleansed customer profiles, one row per customer.
+    columns:
+      - name: customer_id
+        tests: [not_null, unique]
+      - name: customer_segment
+        tests:
+          - accepted_values:
+              values: [AFFLUENT, MASS_MARKET, PREMIUM, SMALL_BUSINESS]
+      - name: kyc_status
+        tests:
+          - accepted_values:
+              values: [EXPIRED, PENDING, REJECTED, VERIFIED]
+      - name: risk_rating
+        tests:
+          - accepted_values:
+              values: [HIGH, LOW, MEDIUM]
+
+  - name: stg_transactions
+    description: Cleansed card transactions, one row per transaction.
+    columns:
+      - name: transaction_id
+        tests: [not_null, unique]
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: status
+        tests:
+          - accepted_values:
+              values: [COMPLETED, DECLINED, PENDING, REVERSED]
+      - name: channel
+        tests:
+          - accepted_values:
+              values: [ATM, MOBILE_WALLET, ONLINE, POS]
+      - name: amount
+        tests: [not_null]
