@@ -33,5 +33,9 @@ dbt-test:
 tf-validate:
 	cd terraform && terraform init && terraform validate
 
+# Terraform authenticates as the admin service user (SNOWFLAKE_ADMIN with
+# SNOWFLAKE_PV_ADMIN_KEY_PATH); dbt keeps using SNOWFLAKE_USER (SVC_DBT_EXEC).
+TF_ENV = $(LOAD_ENV); export SNOWFLAKE_USER="$$SNOWFLAKE_ADMIN" SNOWFLAKE_PRIVATE_KEY="$$(cat "$$SNOWFLAKE_PV_ADMIN_KEY_PATH")"
+
 tf-plan:
-	$(LOAD_ENV); export SNOWFLAKE_PRIVATE_KEY="$$(cat "$$SNOWFLAKE_PRIVATE_KEY_PATH")"; cd terraform && terraform init && terraform plan
+	$(TF_ENV); cd terraform && terraform init && terraform plan
