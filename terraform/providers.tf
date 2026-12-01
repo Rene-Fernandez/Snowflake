@@ -41,3 +41,14 @@ provider "snowflake" {
   alias = "fintech"
   role  = "RL_SYSADMIN_FINTECH"
 }
+
+# Owns the policies and tags in the GOV schema. The connecting user must hold
+# RL_GOVERNANCE_ADMIN directly (see governance.tf, svc_admin_personas).
+provider "snowflake" {
+  alias     = "governance"
+  role      = "RL_GOVERNANCE_ADMIN"
+  warehouse = "WH_SECURITY_XS" # policy and tag operations run queries and need a warehouse
+
+  # snowflake_table is still a preview resource in this provider version.
+  preview_features_enabled = ["snowflake_table_resource"]
+}

@@ -1,4 +1,14 @@
 -- Transaction fact joined to customer attributes needed for risk analytics.
+-- Row access policies do not propagate, and dbt rebuilds this table with
+-- CREATE OR REPLACE, so the policy is re-attached after every build.
+{{
+    config(
+        post_hook=[
+            "alter table {{ this }} add row access policy FINTECH_PROD.GOV.RAP_TRANSACTION_REGION on (transaction_country)"
+        ]
+    )
+}}
+
 select
     t.transaction_id,
     t.customer_id,
