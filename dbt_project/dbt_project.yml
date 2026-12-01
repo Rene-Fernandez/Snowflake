@@ -24,3 +24,7 @@ models:
     marts:
       +materialized: table
       +schema: GOLD
+      # dbt-snowflake builds transient tables by default: max 1 day of Time
+      # Travel, no Fail-safe, and they cannot be cloned to permanent tables.
+      # Permanent tables keep the 7-day Time Travel set on FINTECH_PROD.
+      +transient: false
