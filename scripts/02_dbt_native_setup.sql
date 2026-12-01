@@ -32,10 +32,15 @@ ALTER GIT REPOSITORY OPS.FINTECH_REPO FETCH;
 -- ---------------------------------------------------------------------
 -- 2. dbt project object, deployed from the dbt_project/ folder on main
 --    The project has no external packages, so no external access
---    integration is needed. DBT_VERSION defaults to the account setting.
+--    integration is needed.
+--    DBT_VERSION is pinned to the same minor line as the local dbt (1.10.x).
+--    The account default is 1.9.4, which rejects the `arguments:` test
+--    syntax used in the schema files. List supported versions with
+--    SELECT SYSTEM$SUPPORTED_DBT_VERSIONS();
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE DBT PROJECT OPS.FINTECH_DBT
   FROM '@FINTECH_PROD.OPS.FINTECH_REPO/branches/main/dbt_project'
+  DBT_VERSION    = '1.10.15'
   DEFAULT_TARGET = 'prod'
   COMMENT        = 'Fintech demo dbt project (staging in SILVER, marts in GOLD).';
 
@@ -53,8 +58,8 @@ AS
 
 CREATE OR ALTER TASK OPS.TASK_DBT_TEST
   WAREHOUSE = WH_DBT_M
-  AFTER FINTECH_PROD.OPS.TASK_DBT_RUN
   COMMENT   = 'dbt test, chained after the run task.'
+  AFTER FINTECH_PROD.OPS.TASK_DBT_RUN
 AS
   EXECUTE DBT PROJECT FINTECH_PROD.OPS.FINTECH_DBT ARGS = 'test --target prod';
 
