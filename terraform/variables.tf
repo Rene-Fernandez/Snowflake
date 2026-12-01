@@ -57,3 +57,15 @@ variable "git_allowed_prefix" {
   type        = string
   default     = "https://github.com/Rene-Fernandez"
 }
+
+variable "finops_account_credit_quota" {
+  description = "Monthly credit quota of the account-level resource monitor RM_ACCOUNT."
+  type        = number
+  default     = 25
+}
+
+variable "finops_notify_users" {
+  description = "Users who receive resource monitor notifications (must have a verified email). Empty means account administrators only."
+  type        = list(string)
+  default     = []
+}

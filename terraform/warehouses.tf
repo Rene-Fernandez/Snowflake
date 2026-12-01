@@ -44,6 +44,7 @@ resource "snowflake_warehouse" "this" {
   max_cluster_count   = each.value.max_clusters
   scaling_policy      = each.value.max_clusters > 1 ? "STANDARD" : null
   comment             = each.value.comment
+  resource_monitor    = snowflake_resource_monitor.warehouse[each.key].name
 
   depends_on = [
     snowflake_grant_account_role.fintech_to_sysadmin,

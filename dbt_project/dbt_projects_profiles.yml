@@ -17,3 +17,4 @@ fintech_demo:
       database: FINTECH_PROD
       schema: SILVER
       threads: 8
+      query_tag: dbt_fintech_native   # attributes cost in GOV.V_QUERY_COST_BY_TAG
