@@ -84,14 +84,25 @@ terraform apply -target=snowflake_grant_account_role.fintech_to_sysadmin \
 terraform apply
 ```
 
-## Roadmap
+## What is built
 
-1. Terraform foundation: roles, warehouses, databases, schemas, users
-2. Mock Fintech data generation (BRONZE)
-3. dbt project executed natively in Snowflake
-4. Governance: masking policies, row access policies, tags (`GOV`)
-5. FinOps: resource monitors, multi-cluster scaling
-6. Resilience: Time Travel, Undrop, zero-copy cloning
+| # | Phase | Where | How to see it |
+|---|-------|-------|---------------|
+| 1 | Foundation: roles, warehouses, databases, schemas, users | `terraform/` | `make tf-plan` |
+| 2 | Mock data in `BRONZE` | `scripts/generate_mock_data.py`, `scripts/01_ingest_raw_data.sql` | row counts at the end of the script |
+| 3 | dbt (staging in `SILVER`, marts in `GOLD`) running inside Snowflake on a task graph | `dbt_project/`, `terraform/ops.tf`, `scripts/02_dbt_native_setup.sql` | `EXECUTE TASK OPS.TASK_DBT_RUN` |
+| 4 | Governance: tag-based masking, regional row access, demo analyst roles | `terraform/governance.tf`, `scripts/03_governance_demo.sql` | run the demo script |
+| 5 | FinOps: resource monitors, cost views in `GOV`, multi-cluster scaling | `terraform/finops.tf`, `scripts/04_multicluster_demo.sh` | run the demo script |
+| 6 | Resilience: Time Travel, `UNDROP`, zero-copy clones, DEV refresh | `scripts/05_resilience_demo.sql`, `scripts/05b_database_clone_demo.sql`, `scripts/06_refresh_dev_clone.sql` | run the scripts |
+
+Design decisions worth knowing:
+
+- **Masking follows the data.** `PII_TYPE` tags are set once on the `BRONZE` columns and propagate through dbt into `SILVER` and `GOLD`; the masking policies are bound to the tag. Row access policies do not propagate, so a dbt post-hook re-attaches the policy after every build.
+- **Engineers see clear text** (dbt needs it to build the marts); analysts see masked values. Policies test the engineer role explicitly because it inherits the analyst role. Keep secondary roles off when demoing personas.
+- **Marts are permanent tables** (`+transient: false`). dbt's default transient tables have 1 day of Time Travel and no Fail-safe.
+- **`FINTECH_DEV` stays under Terraform.** It is refreshed with per-table zero-copy clones, never `CREATE OR REPLACE DATABASE ... CLONE`, which would break the Terraform state.
+- **The dbt version is pinned in two places:** `requirements.txt` (local, 1.10.x) and `DBT_VERSION` in `scripts/02_dbt_native_setup.sql` (Snowflake, 1.10.15). The account default (1.9.4) is too old for the test syntax in use.
+- **The daily task schedule is off** by default; see the end of `scripts/02_dbt_native_setup.sql` to enable it.
 
 ## Repository conventions
 
