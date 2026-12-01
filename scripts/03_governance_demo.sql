@@ -13,6 +13,11 @@
 -- analyst sections run on it; the cost of this script is a fraction of a credit.
 -- =====================================================================
 
+-- Secondary roles must be off. With them on, the session also holds every role
+-- reachable from SVC_ADMIN's other roles (including the engineer), the policies'
+-- IS_ROLE_IN_SESSION exemption fires, and every persona would see clear text.
+USE SECONDARY ROLES NONE;
+
 -- ---------------------------------------------------------------------
 -- 1. Engineer: clear text, all rows (needed to build the marts)
 -- ---------------------------------------------------------------------

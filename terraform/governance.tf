@@ -280,3 +280,16 @@ resource "snowflake_grant_privileges_to_account_role" "engineer_apply_rap" {
     object_name = snowflake_row_access_policy.transaction_region.fully_qualified_name
   }
 }
+
+# The post-hook needs to resolve the policy by name, which requires USAGE on
+# the GOV schema (data schema grants deliberately exclude GOV).
+resource "snowflake_grant_privileges_to_account_role" "engineer_gov_usage" {
+  provider = snowflake.governance
+
+  account_role_name = snowflake_account_role.data_engineer.name
+  privileges        = ["USAGE"]
+
+  on_schema {
+    schema_name = snowflake_schema.this["PROD.GOV"].fully_qualified_name
+  }
+}
