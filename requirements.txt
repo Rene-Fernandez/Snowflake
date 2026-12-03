@@ -3,3 +3,4 @@ Faker>=24.0
 # Pin dbt to the stable 1.x line: unpinned, pip resolves dbt-core 2.0 alpha builds.
 dbt-core>=1.10,<2.0
 dbt-snowflake>=1.10,<2.0
+tiktoken>=0.7
