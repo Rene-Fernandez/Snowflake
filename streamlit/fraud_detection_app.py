@@ -19,6 +19,7 @@ IMPORTANT, how access control works here
 Needs Streamlit 1.35 or later (row selection in st.dataframe).
 """
 import datetime as dt
+import json
 
 import pandas as pd
 import streamlit as st
@@ -34,6 +35,15 @@ REGIONS = {
     "Rest of world": ["BR", "JP", "NG", "RU"],
 }
 DEFAULT_MODEL = "llama3.1-70b"
+# Chat models offered in the sidebar. Availability depends on the account's region (and cross-region
+# inference setting): if a model is not available, the app shows the real error and you can pick another.
+# The full catalogue is `SHOW MODELS IN SNOWFLAKE.MODELS`; it also lists embedding/guard models.
+MODEL_CHOICES = [
+    "llama3.1-70b", "llama3.3-70b", "llama3.1-8b", "llama4-maverick", "mistral-large2",
+    "claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5",
+    "openai-gpt-5-mini", "openai-gpt-4.1", "gemini-2.5-flash",
+]
+OTHER_MODEL = "Other (type a name)..."
 TABLE_LIMIT = 500
 
 st.set_page_config(page_title="Fraud Detection & Risk Investigation", layout="wide")
@@ -184,7 +194,19 @@ def build_prompt(txn: pd.Series, profile, baseline) -> str:
 
 def ai_explain(model: str, prompt: str) -> str:
     row = get_active_session().sql("SELECT AI_COMPLETE(?, ?) AS explanation", params=[model, prompt]).collect()[0]
-    return str(row[0])
+    text = str(row[0])
+    try:  # AI_COMPLETE returns a JSON-encoded string ("...\n..."): decode it into plain text
+        decoded = json.loads(text)
+        if isinstance(decoded, str):
+            text = decoded
+    except ValueError:
+        pass
+    return text
+
+
+def md(text) -> str:
+    """Escape '$' so Streamlit does not treat two dollar amounts as a LaTeX formula."""
+    return str(text).replace("$", r"\$")
 
 
 # --------------------------------------------------------------------------
@@ -226,7 +248,11 @@ with st.sidebar:
         help="Transactions at or above this amount are shown even for customers who are not elevated risk. Default: 99th percentile.",
     )
     st.divider()
-    model = st.text_input("AI model", value=DEFAULT_MODEL, help="Any model your region supports for AI_COMPLETE.")
+    choice = st.selectbox(
+        "AI model", MODEL_CHOICES + [OTHER_MODEL], index=MODEL_CHOICES.index(DEFAULT_MODEL),
+        help="Model used by AI_COMPLETE. Not every model is available in every region.",
+    )
+    model = st.text_input("Model name", value=DEFAULT_MODEL).strip() if choice == OTHER_MODEL else choice
 
 if not (risk and countries and categories):
     st.warning("Select at least one value in every filter.")
@@ -276,10 +302,10 @@ with st.container(border=True):
     left, right = st.columns([1, 1])
     with left:
         st.markdown(f"**Transaction** `{txn['TRANSACTION_ID']}`")
-        st.write(
+        st.write(md(
             f"${float(txn['AMOUNT']):,.2f} · {txn['MERCHANT_CATEGORY']} · {txn['CHANNEL']} · {txn['STATUS']}  \n"
             f"Card {txn['CARD_NUMBER']} · {txn['TRANSACTION_COUNTRY']} (home {txn['CUSTOMER_COUNTRY']})"
-        )
+        ))
     with right:
         st.markdown(f"**Customer** `{txn['CUSTOMER_ID']}`")
         st.write(
@@ -290,7 +316,7 @@ with st.container(border=True):
 
 st.markdown("**Evidence**")
 for fact in evidence(txn, profile, baseline) or ["No rule-based anomaly factors found."]:
-    st.write(f"- {fact}")
+    st.write(md(f"- {fact}"))
 
 key = f"ai_{txn['TRANSACTION_ID']}_{model}"
 if st.button("Explain with AI", type="primary"):
@@ -306,5 +332,5 @@ if st.button("Explain with AI", type="primary"):
             )
 if st.session_state.get(key):
     st.markdown("**AI explanation**")
-    st.write(st.session_state[key])
-    st.caption("Generated from behavioural facts only (no names or card numbers). Decision support, not a verdict.")
+    st.write(md(st.session_state[key]))
+    st.caption(f"Model: {model}. Generated from behavioural facts only (no names or card numbers). Decision support, not a verdict.")
