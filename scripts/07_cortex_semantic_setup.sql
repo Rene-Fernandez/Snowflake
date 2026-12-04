@@ -265,10 +265,12 @@ $$;
 CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_YAML('FINTECH_PROD.GOLD', $semantic_yaml, TRUE);   -- verify only
 CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_YAML('FINTECH_PROD.GOLD', $semantic_yaml, FALSE);  -- create
 
--- Cortex Analyst and plain SQL need SELECT on the semantic view. The data
+-- Cortex Analyst and plain SQL need SELECT on the semantic view. There is no
+-- GRANT here on purpose: GOLD is a managed access schema, where only the schema
+-- owner can grant on objects (not even the object's owner). RL_DATA_ANALYST gets
+-- SELECT on all and future semantic views from terraform/roles.tf. The data
 -- underneath stays protected by the masking and row access policies, which are
 -- evaluated for whoever runs the query.
-GRANT SELECT ON SEMANTIC VIEW FINTECH_PROD.GOLD.FINTECH_RISK_ANALYTICS TO ROLE RL_DATA_ANALYST;
 
 -- ---------------------------------------------------------------------
 -- 2. Plain SQL over the semantic view (no AI functions needed)

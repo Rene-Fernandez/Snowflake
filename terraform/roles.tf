@@ -230,7 +230,10 @@ locals {
   data_schema_keys = [for k, v in local.schemas : k if v.name != "GOV"]
   read_schema_keys = [for k, v in local.schemas : k if contains(["SILVER", "GOLD"], v.name)]
 
-  analyst_object_types = ["TABLES", "VIEWS", "DYNAMIC TABLES"]
+  # SEMANTIC VIEWS: the schemas are managed access, so only the schema owner can
+  # grant on objects in them. The semantic view in GOLD (scripts/07) is therefore
+  # granted here, never with a GRANT statement in the script.
+  analyst_object_types = ["TABLES", "VIEWS", "DYNAMIC TABLES", "SEMANTIC VIEWS"]
 
   analyst_object_grants = {
     for pair in setproduct(local.read_schema_keys, local.analyst_object_types) :
