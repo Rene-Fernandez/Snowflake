@@ -14,6 +14,17 @@ A generic Fintech domain: credit card transactions, banking ledgers, customer pr
 | Cleansed | `SILVER` | Cleansed and joined data |
 | Business | `GOLD` | Business-level aggregations |
 | Governance | `GOV` | Row access policies, masking policies, tags |
+| Semantic | `GOLD` | Semantic view `FINTECH_RISK_ANALYTICS` for Cortex Analyst (business definitions, synonyms, metrics) |
+| App | `GOLD` | Streamlit in Snowflake app `FRAUD_DETECTION_APP`, with AI explanations through `AI_COMPLETE` |
+
+```
+ files ──▶ BRONZE ──dbt (native, Tasks)──▶ SILVER ──▶ GOLD ──┬──▶ Semantic view ──▶ Cortex Analyst
+                                                              │     (natural-language questions)
+                                                              └──▶ Streamlit in Snowflake ──▶ AI_COMPLETE
+                                                                    (fraud investigation, explanations)
+ GOV: tags, masking and row access policies are evaluated on every read, by every consumer above
+ FinOps: resource monitors on every warehouse      Resilience: Time Travel, UNDROP, zero-copy clones
+```
 
 **Databases:** `FINTECH_PROD` (production) and `FINTECH_DEV` (development).
 
@@ -31,6 +42,7 @@ A generic Fintech domain: credit card transactions, banking ledgers, customer pr
 ```
 RL_DATA_ANALYST -> RL_DATA_ENGINEER -> RL_SYSADMIN_FINTECH -> SYSADMIN
 RL_GOVERNANCE_ADMIN ------------------> RL_SYSADMIN_FINTECH
+RL_DATA_ANALYST -> RL_STREAMLIT_APP -----> RL_SYSADMIN_FINTECH
 ```
 
 | Role | Responsibility |
@@ -39,6 +51,7 @@ RL_GOVERNANCE_ADMIN ------------------> RL_SYSADMIN_FINTECH
 | `RL_DATA_ENGINEER` | Read/write on Bronze, Silver, Gold; executes dbt |
 | `RL_DATA_ANALYST` | Read-only on Silver and Gold, subject to masking |
 | `RL_GOVERNANCE_ADMIN` | Owns policies and tags in `GOV` |
+| `RL_STREAMLIT_APP` | Owns the Streamlit app. Masked-only: inherits `RL_DATA_ANALYST` and is not exempt from any policy |
 
 **Users:** `SVC_DBT_EXEC` (dbt execution, managed by Terraform) and `SVC_ADMIN` (bootstrap admin with `ACCOUNTADMIN`, created manually and used by Terraform; not managed by it). Both are service users and authenticate with key-pair only.
 
@@ -94,8 +107,15 @@ terraform apply
 | 4 | Governance: tag-based masking, regional row access, demo analyst roles | `terraform/governance.tf`, `scripts/03_governance_demo.sql` | run the demo script |
 | 5 | FinOps: resource monitors, cost views in `GOV`, multi-cluster scaling | `terraform/finops.tf`, `scripts/04_multicluster_demo.sh` | run the demo script |
 | 6 | Resilience: Time Travel, `UNDROP`, zero-copy clones, DEV refresh | `scripts/05_resilience_demo.sql`, `scripts/05b_database_clone_demo.sql`, `scripts/06_refresh_dev_clone.sql` | run the scripts |
+| 7 | GenAI: Cortex Analyst semantic view and `AI_COMPLETE` fraud summaries | `scripts/07_cortex_semantic_setup.sql`, `terraform/roles.tf` | `make cortex-setup` |
+| 8 | Streamlit in Snowflake fraud detection app | `streamlit/`, `terraform/streamlit.tf` | `make streamlit-deploy`, then Snowsight > Projects > Streamlit |
 
 Design decisions worth knowing:
+
+- **The Streamlit app runs with its owner's rights.** In the warehouse runtime, `CURRENT_ROLE()` inside the app is the owner, not the viewer, so policies keyed to the viewing role cannot tell viewers apart. The owner is therefore `RL_STREAMLIT_APP`, a masked-only role: the app can never show clear-text PII, but every viewer sees the same data (all regions, masked), and roles that inherit `RL_DATA_ANALYST` (including the regional analysts) can open it. Per-persona access control is shown in `scripts/03_governance_demo.sql`. Per-viewer enforcement inside the app needs restricted caller's rights, which require the container runtime and are not supported by this provider version's `snowflake_streamlit` resource.
+- **`AI_COMPLETE`, not `SNOWFLAKE.CORTEX.COMPLETE`.** New accounts are blocked from the legacy `SNOWFLAKE.CORTEX.*` functions. AI functions are also unavailable on trial accounts, so the AI explanation needs a paid account; the semantic view, its SQL queries and the app's rule-based evidence work without it.
+- **Semantic view, not a stage YAML.** Snowflake recommends semantic views for new work. PII columns are deliberately left out of the model.
+- **First Streamlit apply is targeted.** The `streamlit` provider alias connects as a role Terraform creates: `make tf-streamlit-bootstrap-plan`, then `make tf-streamlit-bootstrap-apply`, then `make tf-apply`.
 
 - **Masking follows the data.** `PII_TYPE` tags are set once on the `BRONZE` columns and propagate through dbt into `SILVER` and `GOLD`; the masking policies are bound to the tag. Row access policies do not propagate, so a dbt post-hook re-attaches the policy after every build.
 - **Engineers see clear text** (dbt needs it to build the marts); analysts see masked values. Policies test the engineer role explicitly because it inherits the analyst role. Keep secondary roles off when demoing personas.

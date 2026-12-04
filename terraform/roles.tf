@@ -65,6 +65,29 @@ resource "snowflake_grant_account_role" "fintech_to_sysadmin" {
   parent_role_name = "SYSADMIN"
 }
 
+# Owner of the Streamlit app. Streamlit in Snowflake (warehouse runtime) runs
+# an app with its OWNER's rights, so this role decides what every viewer of the
+# app can see. It inherits RL_DATA_ANALYST and is deliberately NOT exempt from
+# the masking or row access policies (those exempt only RL_DATA_ENGINEER and
+# RL_GOVERNANCE_ADMIN): the app can never show clear-text PII, whoever opens it.
+resource "snowflake_account_role" "streamlit_app" {
+  provider = snowflake.securityadmin
+  name     = "RL_STREAMLIT_APP"
+  comment  = "Owns the Fraud Detection Streamlit app. Masked-only: inherits RL_DATA_ANALYST, no policy exemption."
+}
+
+resource "snowflake_grant_account_role" "analyst_to_streamlit" {
+  provider         = snowflake.securityadmin
+  role_name        = snowflake_account_role.data_analyst.name
+  parent_role_name = snowflake_account_role.streamlit_app.name
+}
+
+resource "snowflake_grant_account_role" "streamlit_to_fintech" {
+  provider         = snowflake.securityadmin
+  role_name        = snowflake_account_role.streamlit_app.name
+  parent_role_name = snowflake_account_role.sysadmin_fintech.name
+}
+
 # ---------------------------------------------------------------------
 # Account-level privileges (ACCOUNTADMIN)
 # ---------------------------------------------------------------------
@@ -92,6 +115,26 @@ resource "snowflake_grant_privileges_to_account_role" "governance_snowflake_db" 
     object_type = "DATABASE"
     object_name = "SNOWFLAKE"
   }
+}
+
+# Cortex AI. SNOWFLAKE.CORTEX_USER is the database role behind the AI functions
+# (AI_COMPLETE) and Cortex Analyst. Snowflake grants it to PUBLIC by default;
+# the explicit grant keeps access in code if PUBLIC is later revoked. Analysts'
+# child roles (regional analysts, engineers, the Streamlit owner) inherit it.
+# AI functions are not available on trial accounts regardless of this grant.
+resource "snowflake_grant_database_role" "analyst_cortex_user" {
+  provider           = snowflake.admin
+  database_role_name = "\"SNOWFLAKE\".\"CORTEX_USER\""
+  parent_role_name   = snowflake_account_role.data_analyst.name
+}
+
+# Streamlit apps that read context (CURRENT_ROLE in the app header and in the
+# row access policy) need READ SESSION on the owner role.
+resource "snowflake_grant_privileges_to_account_role" "streamlit_read_session" {
+  provider          = snowflake.admin
+  account_role_name = snowflake_account_role.streamlit_app.name
+  privileges        = ["READ SESSION"]
+  on_account        = true
 }
 
 # Run tasks (used later to schedule dbt)

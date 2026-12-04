@@ -42,6 +42,16 @@ provider "snowflake" {
   role  = "RL_SYSADMIN_FINTECH"
 }
 
+# Owns the Streamlit app and its stage in FINTECH_PROD.GOLD. The app runs with
+# its owner's rights, so the owner must be this masked-only role (see
+# roles.tf and streamlit.tf). The connecting user must hold RL_STREAMLIT_APP
+# directly (streamlit.tf, svc_admin_streamlit).
+provider "snowflake" {
+  alias     = "streamlit"
+  role      = "RL_STREAMLIT_APP"
+  warehouse = "WH_ANALYTICS_L"
+}
+
 # Owns the policies and tags in the GOV schema. The connecting user must hold
 # RL_GOVERNANCE_ADMIN directly (see governance.tf, svc_admin_personas).
 provider "snowflake" {

@@ -1,6 +1,6 @@
 # Demo Presentation Guide
 
-A speaker's guide for the Snowflake Fintech demo. Total time: about 35 minutes plus Q&A. Every step lists what to say, what to run and what the audience should notice.
+A speaker's guide for the Snowflake Fintech demo. Total time: about 42 minutes plus Q&A. Every step lists what to say, what to run and what the audience should notice.
 
 ## Before you go on stage (10 minutes, off-camera)
 
@@ -25,10 +25,18 @@ Checklist:
 - [ ] Do a full dry run of the multicluster script (step 6) once. It takes about 3 minutes, so you want to know it works. `ACCOUNT_USAGE` cost views lag by hours, so do not plan to show fresh credits from it.
 - [ ] Keep `TASK_DBT_RUN` suspended (the daily schedule is deliberately off). You will trigger it manually.
 - [ ] Have the repository open in your editor on `terraform/governance.tf`.
+- [ ] **GenAI and app segment (6), one-time setup.** The two `apply` commands ask you to type `yes`; the other commands run without asking and create or replace objects:
+  1. `make tf-streamlit-bootstrap-plan`, review, then `make tf-streamlit-bootstrap-apply` (creates `RL_STREAMLIT_APP` and its grants; the `streamlit` provider alias needs that role first).
+  2. `make tf-apply` (stage, Streamlit app, Cortex grants, region mapping for the app role).
+  3. `make streamlit-deploy` (uploads the app files to `FINTECH_PROD.GOLD.STREAMLIT_STAGE`).
+  4. `make cortex-setup` (creates the semantic view and runs the sample queries; on a trial account it stops at the first `AI_COMPLETE` call, after the semantic view and its queries have worked, which is expected).
+  5. Open the app once in Snowsight so the first load is warm.
+- [ ] **Check whether AI functions work on this account.** Run `SELECT AI_COMPLETE('llama3.1-70b', 'Reply with: ready');`. On a trial account it fails with "not available for trial accounts" (verified on this account). If it fails, present the AI parts as a walkthrough (see segment 6) and do not claim live AI output. If the model name is rejected, pick another one your region supports.
+- [ ] **Optional, for a live persona switch in Snowsight.** As `ACCOUNTADMIN`: `GRANT ROLE RL_ANALYST_NA TO USER <your_user>;` (and `RL_ANALYST_EU`, `RL_DATA_ANALYST`). Undo with `REVOKE`. The demo roles are otherwise granted only to `SVC_ADMIN`, which cannot sign in to Snowsight.
 
 ## The story in one sentence
 
-"A bank-grade data platform where ingestion, transformation, governance, cost control and recovery all run inside Snowflake, with no external ETL or orchestrator, and the foundation is code."
+"A bank-grade data platform where ingestion, transformation, governance, cost control and recovery and GenAI all run inside Snowflake, with no external ETL or orchestrator, and the foundation is code."
 
 ## Agenda
 
@@ -40,7 +48,8 @@ Checklist:
 | 3 | Governance: masking and row access | 7 min | Same query, four different answers |
 | 4 | FinOps: monitors and multi-cluster | 6 min | Monitors, cost views, clusters scaling out |
 | 5 | Resilience: Time Travel, UNDROP, clones | 7 min | Restore, undrop, zero bytes cloned |
-| 6 | Wrap-up | 2 min | Decisions and next steps |
+| 6 | GenAI and Streamlit fraud app | 7 min | Semantic layer, AI explanation, masked app |
+| 7 | Wrap-up | 2 min | Decisions and next steps |
 
 ---
 
@@ -188,13 +197,70 @@ snow sql -c fintech_dbt -f scripts/06_refresh_dev_clone.sql
 
 **Say:** `FINTECH_DEV` is refreshed table by table with clones. A database-level `CREATE OR REPLACE DATABASE ... CLONE` would destroy and recreate it, which breaks Terraform state. Marts are permanent tables (`+transient: false`), which is also why they have 7-day Time Travel and can be cloned.
 
-## 6. Wrap-up (2 min)
+## 6. GenAI and the Streamlit fraud app (7 min)
 
-Three takeaways:
+**Say:** Everything so far protects the data. Now we put an AI layer and an app on the same governed tables: no extract, no second copy, no external AI service.
 
-1. **One platform.** Ingest, transform, schedule, govern, monitor and recover, all in Snowflake.
+**If AI functions are unavailable on this account** (trial): run everything except the AI buttons and the `AI_COMPLETE` queries, walk through `scripts/07_cortex_semantic_setup.sql` section 3 as code, and say plainly that AI output needs a paid account. The app's rule-based evidence works either way.
+
+### 6a. Semantic layer and Cortex Analyst (2.5 min)
+
+**Show in your editor:** the YAML in `scripts/07_cortex_semantic_setup.sql`.
+
+- Three tables: transactions, customers, and the pre-aggregated risk summary, joined on `customer_id`.
+- Business language, not column names: "revenue" and "net revenue" map to `total_volume`; "high risk customers" maps to `elevated_risk_count`.
+- Metrics defined once: `fraud_rate`, `cross_border_volume`, `elevated_risk_count`. Revenue counts COMPLETED transactions only.
+- PII is deliberately not in the model.
+
+**Run (works without any AI function):**
+
+```bash
+snow sql -c fintech_dbt -q "SELECT * FROM SEMANTIC_VIEW(FINTECH_PROD.GOLD.FINTECH_RISK_ANALYTICS DIMENSIONS customers.customer_segment METRICS customers.elevated_risk_count, customers.customer_count) ORDER BY elevated_risk_count DESC"
+```
+
+**Notice (verified values):** elevated-risk customers by segment: MASS_MARKET 2,508, AFFLUENT 1,119, SMALL_BUSINESS 507, PREMIUM 353. The same numbers come out of the dbt model, so the semantic layer and the marts agree.
+
+**Show in Snowsight:** AI & ML, then Cortex Analyst (menu labels change between releases; search for "Cortex Analyst" or "Snowflake Intelligence" if it moved). Pick `FINTECH_PROD.GOLD.FINTECH_RISK_ANALYTICS` and ask:
+
+1. "What is the fraud rate by merchant category?" (UTILITIES and GROCERY should lead, at about 1.1 percent.)
+2. "How many elevated risk customers are in each segment?"
+3. "What is the cross-border volume?"
+
+**Say:** Cortex Analyst shows the SQL it generated. That SQL runs as the person asking, so masking and row access still apply.
+
+**Not verified here:** the Cortex Analyst chat itself could not be run on the trial account. Rehearse these three questions before presenting.
+
+### 6b. The Streamlit app (3.5 min)
+
+**Show in Snowsight:** Projects, then Streamlit, then "Fraud Detection & Risk Investigation" (`FINTECH_PROD.GOLD.FRAUD_DETECTION_APP`).
+
+1. **KPI cards.** With default filters: total volume $5,360,378, flagged fraud rate 0.98 percent, 2,421 cross-border high-risk transactions.
+2. **Filters.** Set Region to North America only. Expect about $4,964,896, 0.54 percent and 475. Mention risk rating, country, merchant category and date range as the other filters.
+3. **Suspicious transactions table.** Elevated-risk customers or high amounts, top 500 by amount. Point at the card numbers: they show as `************4948`, masked.
+4. **Investigate.** Click the first row (about $7,143, a Mexico transaction by a US customer). The Evidence panel lists the factors: 12.4 times the customer's average, cross-border, already flagged, customer rated HIGH.
+5. **AI Fraud Investigator.** Click "Explain with AI". On a paid account the model writes three bullets and a next step from behavioural facts only (no names or card numbers). On a trial account the app shows the real error and keeps the evidence panel; say so instead of working around it.
+
+### 6c. RBAC and masking inside the app (1 min), the honest version
+
+**Say:** Look at the banner at the top: the app runs with its owner's rights, as role `RL_STREAMLIT_APP`.
+
+- In Streamlit in Snowflake's default runtime, `CURRENT_ROLE()` inside the app is the owner, not the person looking. Policies that key off the viewing role cannot tell viewers apart.
+- So the owner is a masked-only role: it inherits the analyst role and is not exempt from any policy. Nobody can get clear-text PII through this app, whoever opens it. We tested the same app code as the engineer role and it shows clear card numbers, which is exactly what we avoid.
+- **The trade-off, say it before you are asked:** every viewer sees the same data (all regions, masked). A regional analyst who opens this app sees all regions. Per-persona filtering is shown in segment 3.
+- **The path to per-viewer access:** restricted caller's rights, which need the container runtime. That is the next step, not something this app does today.
+
+**Optional live proof (if you pre-granted the roles):** in a Snowsight worksheet, switch to `RL_ANALYST_NA` and run `SELECT transaction_country, COUNT(*) FROM FINTECH_PROD.GOLD.FCT_TRANSACTIONS GROUP BY 1;`. Only CA, MX and US come back. Run it as `RL_DATA_ANALYST` and all eleven countries appear.
+
+---
+
+## 7. Wrap-up (2 min)
+
+Four takeaways:
+
+1. **One platform.** Ingest, transform, schedule, govern, monitor, recover and apply AI, all in Snowflake.
 2. **Governed by default.** Tags, masking and row access follow the data, and are enforced by role, not by convention.
 3. **Reproducible.** Foundation is Terraform, transformations are dbt in Git, and nothing sensitive is in the repo.
+4. **AI where the data lives.** A semantic layer and an app sit on the same governed tables: no copies, and the policies still apply.
 
 ---
 
@@ -208,6 +274,10 @@ Three takeaways:
 | Cost of the demo? | Governance demo is a fraction of a credit. Multicluster is roughly 1 credit, with a 120 s statement timeout and monitors as the backstop. |
 | Is the daily schedule on? | No, deliberately. One `ALTER TASK OPS.TASK_DBT_RUN RESUME;` as `RL_DATA_ENGINEER` enables it. |
 | Why does the analyst see masked data but the engineer does not? | Engineers need clear text to build the marts. The policies exempt the engineer role explicitly because it inherits the analyst role. |
+| Does the Streamlit app enforce each user's access? | No. It runs with its owner's rights as a masked-only role, so every viewer sees the same masked data. Per-viewer enforcement needs restricted caller's rights on the container runtime. |
+| Does the app use the legacy `SNOWFLAKE.CORTEX.COMPLETE`? | No. New accounts are blocked from legacy `SNOWFLAKE.CORTEX.*` functions; the app and scripts use `AI_COMPLETE`. |
+| Can the AI see customer PII? | No. The prompt carries behavioural facts only: amounts, countries, risk rating, KYC status. Names, card numbers and contact details are never sent. |
+| Why a semantic view and not a YAML file on a stage? | Snowflake recommends semantic views for new work: access control is schema-level and there is no file to manage. |
 
 ## Honest caveats to mention if relevant
 
@@ -215,6 +285,10 @@ Three takeaways:
 - Resource monitor emails go to account admins only until `finops_notify_users` is set.
 - `ACCOUNT_USAGE` views lag by hours, so cost data is not instant.
 - The local virtual environment uses Python 3.9. An upgrade to 3.10 or later is advisable.
+- AI functions (`AI_COMPLETE`) are not available on trial accounts. The AI explanation was written against the documented syntax and could not be run on this account; the rest of the app and the semantic view were tested against live data.
+- The Streamlit app's owner's-rights model means a regional analyst who can open the app sees every region, masked.
+- `streamlit=1.51.0` in `streamlit/environment.yml` was a supported version in Snowflake's November 2025 release notes; check the version picker in Snowsight if the app will not start.
+- The Cortex Analyst chat and the deployed Streamlit app were not run end to end: the Terraform changes are validated and planned, not applied.
 
 ## If something goes wrong live
 
@@ -225,3 +299,9 @@ Three takeaways:
 | Warehouse suspended mid-demo | Expected. It resumes automatically on the next query, with a short delay. |
 | Multicluster shows one cluster | Raise the load: `scripts/04_multicluster_demo.sh 30 6`. |
 | Any demo script leaves clutter | The scripts clean up after themselves. Re-running them is safe. |
+| App says "No transactions are visible to role RL_STREAMLIT_APP" | The region mapping row is missing. Run `make tf-apply` (resource `region_access_streamlit`) and reload. |
+| "Explain with AI" shows "not available for trial accounts" | Expected on a trial account. Use the evidence panel and say AI output needs a paid account. |
+| "Explain with AI" shows a model error | Type another model your region supports into the sidebar field "AI model". |
+| App will not start or shows a package error | Wrong Streamlit version in `streamlit/environment.yml`. Pick a version listed in Snowsight, then `make streamlit-deploy`. |
+| App opens blank or the files are missing | Run `make streamlit-deploy` to upload the app files to the stage. |
+| `terraform plan` fails connecting as `RL_STREAMLIT_APP` | First run only: `make tf-streamlit-bootstrap-plan` and `make tf-streamlit-bootstrap-apply`, then `make tf-apply`. |

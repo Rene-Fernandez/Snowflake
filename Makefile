@@ -5,8 +5,9 @@ SHELL := /bin/bash
 LOAD_ENV = set -a; . ./.env; set +a
 DBT := $(if $(wildcard .venv/bin/dbt),.venv/bin/dbt,dbt)
 DBT_ARGS = --project-dir dbt_project --profiles-dir dbt_project
+PY := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan
+.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan tf-streamlit-bootstrap-plan tf-streamlit-bootstrap-apply tf-apply streamlit-check streamlit-deploy cortex-setup
 
 help:
 	@grep -E '^[a-z-]+:' Makefile | cut -d: -f1 | sed 's/^/make /'
@@ -48,3 +49,44 @@ tf-bootstrap-plan:
 	$(TF_ENV); cd terraform && terraform init && terraform plan \
 	  -target=snowflake_grant_account_role.fintech_to_sysadmin \
 	  -target=snowflake_grant_privileges_to_account_role.fintech_account
+
+# First run for the Streamlit app: the `streamlit` provider alias connects as
+# RL_STREAMLIT_APP, which Terraform creates. Preview, then apply only these
+# targets by hand; afterwards a normal `make tf-plan` / apply covers the rest.
+STREAMLIT_BOOTSTRAP_TARGETS = \
+  -target=snowflake_account_role.streamlit_app \
+  -target=snowflake_grant_account_role.svc_admin_streamlit \
+  -target=snowflake_grant_account_role.analyst_to_streamlit \
+  -target=snowflake_grant_account_role.streamlit_to_fintech \
+  -target=snowflake_grant_privileges_to_account_role.streamlit_app_gold \
+  -target=snowflake_grant_privileges_to_account_role.streamlit_read_session
+
+tf-streamlit-bootstrap-plan:
+	$(TF_ENV); cd terraform && terraform init && terraform plan $(STREAMLIT_BOOTSTRAP_TARGETS)
+
+# Interactive: terraform asks for a typed "yes" before changing anything.
+tf-streamlit-bootstrap-apply:
+	$(TF_ENV); cd terraform && terraform apply $(STREAMLIT_BOOTSTRAP_TARGETS)
+
+tf-apply:
+	$(TF_ENV); cd terraform && terraform init && terraform apply
+
+# Syntax-check the Streamlit app and its environment file (no Snowflake needed).
+streamlit-check:
+	$(PY) -m py_compile streamlit/fraud_detection_app.py
+	$(PY) -c "import yaml; yaml.safe_load(open('streamlit/environment.yml')); print('environment.yml ok')"
+
+# Upload the app files to the stage that terraform/streamlit.tf creates. Runs as
+# the app owner role (RL_STREAMLIT_APP) through the admin service user.
+streamlit-deploy: streamlit-check
+	$(LOAD_ENV); for f in streamlit/fraud_detection_app.py streamlit/environment.yml; do \
+	  snow stage copy "$$f" @FINTECH_PROD.GOLD.STREAMLIT_STAGE --overwrite -x \
+	    --account "$$SNOWFLAKE_ACCOUNT" --user "$$SNOWFLAKE_ADMIN" --authenticator SNOWFLAKE_JWT \
+	    --private-key-file "$$SNOWFLAKE_PV_ADMIN_KEY_PATH" --role RL_STREAMLIT_APP --warehouse WH_ANALYTICS_L || exit 1; \
+	done
+
+# Create the Cortex semantic view and run the sample queries (needs
+# CREATE SEMANTIC VIEW for RL_DATA_ENGINEER from terraform/streamlit.tf, and a
+# paid account for the AI_COMPLETE sections at the end of the script).
+cortex-setup:
+	snow sql -c fintech_dbt -f scripts/07_cortex_semantic_setup.sql
