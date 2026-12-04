@@ -14,10 +14,12 @@
 locals {
   account_credit_quota = var.finops_account_credit_quota
 
-  # Monthly credit quota per warehouse.
+  # Monthly credit quota per warehouse. WH_ANALYTICS_L is 12, not 8: the multicluster
+  # demo (scripts/04) and the RAG index build both run there, and 8 was used up on
+  # 2026-12-04, which suspended the warehouse.
   warehouse_credit_quotas = {
     WH_DBT_M        = 8
-    WH_ANALYTICS_L  = 8
+    WH_ANALYTICS_L  = 12
     WH_INGESTION_XS = 2
     WH_SECURITY_XS  = 2
   }
