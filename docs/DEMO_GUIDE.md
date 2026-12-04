@@ -27,7 +27,7 @@ Checklist:
 - [ ] Have the repository open in your editor on `terraform/governance.tf`.
 - [ ] **GenAI and app segment (6), one-time setup.** The two `apply` commands ask you to type `yes`; the other commands run without asking and create or replace objects:
   1. `make tf-streamlit-bootstrap-plan`, review, then `make tf-streamlit-bootstrap-apply` (creates `RL_STREAMLIT_APP` and its grants; the `streamlit` provider alias needs that role first).
-  2. `make tf-apply` (stage, Streamlit app, Cortex grants, region mapping for the app role).
+  2. `make tf-apply` (stage, Streamlit app, Cortex grants, region mapping for the app role, and `SELECT` for analysts on semantic views; `GOLD` is a managed access schema, so that grant must come from Terraform and cannot be run from script 07).
   3. `make streamlit-deploy` (uploads the app files to `FINTECH_PROD.GOLD.STREAMLIT_STAGE`).
   4. `make cortex-setup` (creates the semantic view and runs the sample queries; on a trial account it stops at the first `AI_COMPLETE` call, after the semantic view and its queries have worked, which is expected).
   5. Open the app once in Snowsight so the first load is warm.
@@ -288,7 +288,7 @@ Four takeaways:
 - AI functions (`AI_COMPLETE`) are not available on trial accounts. The AI explanation was written against the documented syntax and could not be run on this account; the rest of the app and the semantic view were tested against live data.
 - The Streamlit app's owner's-rights model means a regional analyst who can open the app sees every region, masked.
 - `streamlit=1.51.0` in `streamlit/environment.yml` was a supported version in Snowflake's November 2025 release notes; check the version picker in Snowsight if the app will not start.
-- The Cortex Analyst chat and the deployed Streamlit app were not run end to end: the Terraform changes are validated and planned, not applied.
+- The Terraform changes are applied, but the Cortex Analyst chat and the deployed Streamlit app have not been run end to end by anyone yet. Rehearse segment 6 once before presenting.
 
 ## If something goes wrong live
 
@@ -303,5 +303,6 @@ Four takeaways:
 | "Explain with AI" shows "not available for trial accounts" | Expected on a trial account. Use the evidence panel and say AI output needs a paid account. |
 | "Explain with AI" shows a model error | Type another model your region supports into the sidebar field "AI model". |
 | App will not start or shows a package error | Wrong Streamlit version in `streamlit/environment.yml`. Pick a version listed in Snowsight, then `make streamlit-deploy`. |
+| `GRANT` on the semantic view fails with "Not authorized in a managed access schema" | Do not grant from a script: only the schema owner can. Run `make tf-apply`; `terraform/roles.tf` grants analysts `SELECT` on semantic views. |
 | App opens blank or the files are missing | Run `make streamlit-deploy` to upload the app files to the stage. |
 | `terraform plan` fails connecting as `RL_STREAMLIT_APP` | First run only: `make tf-streamlit-bootstrap-plan` and `make tf-streamlit-bootstrap-apply`, then `make tf-apply`. |
