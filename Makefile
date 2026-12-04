@@ -7,7 +7,7 @@ DBT := $(if $(wildcard .venv/bin/dbt),.venv/bin/dbt,dbt)
 DBT_ARGS = --project-dir dbt_project --profiles-dir dbt_project
 PY := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan tf-streamlit-bootstrap-plan tf-streamlit-bootstrap-apply tf-apply streamlit-check streamlit-deploy cortex-setup
+.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan tf-streamlit-bootstrap-plan tf-streamlit-bootstrap-apply tf-apply streamlit-check streamlit-deploy cortex-setup rag-setup
 
 help:
 	@grep -E '^[a-z-]+:' Makefile | cut -d: -f1 | sed 's/^/make /'
@@ -90,3 +90,13 @@ streamlit-deploy: streamlit-check
 # paid account for the AI_COMPLETE sections at the end of the script).
 cortex-setup:
 	snow sql -c fintech_dbt -f scripts/07_cortex_semantic_setup.sql
+
+# RAG over the fraud policy PDF: generate the PDF, then the SQL script uploads it
+# to @FINTECH_PROD.GOLD.POLICY_DOCS_STAGE (PUT), parses it (AI_PARSE_DOCUMENT),
+# chunks it, and creates the Cortex Search service. Run from the repository root
+# (the PUT path is relative). Run `make tf-apply` first: it grants RL_DATA_ENGINEER
+# CREATE CORTEX SEARCH SERVICE and the analyst/app roles USAGE on the service.
+# Then run `make streamlit-deploy` to publish the app that queries it.
+rag-setup:
+	$(PY) scripts/generate_policy_pdf.py
+	snow sql -c fintech_dbt -f scripts/08_rag_cortex_search_setup.sql

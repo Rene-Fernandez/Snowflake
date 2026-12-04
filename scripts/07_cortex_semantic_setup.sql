@@ -16,7 +16,8 @@
 -- AI_COMPLETE, not SNOWFLAKE.CORTEX.COMPLETE: new accounts are blocked from the
 -- legacy SNOWFLAKE.CORTEX.* functions ("Please migrate to AI Functions and use
 -- AI_COMPLETE instead"). AI_COMPLETE is its documented replacement. AI functions
--- are also NOT available on trial accounts, so sections 3-4 need a paid account.
+-- may also be restricted on trial accounts (they worked on this account when
+-- tested on 2026-12-04). Sections 3-4 need AI_COMPLETE to be available.
 -- Sections 1-2 (semantic view and plain SQL over it) do not use AI functions.
 --
 -- Prerequisites (terraform apply of terraform/streamlit.tf + roles.tf):
@@ -292,8 +293,8 @@ SELECT * FROM SEMANTIC_VIEW(
 
 -- ---------------------------------------------------------------------
 -- 3. AI_COMPLETE: a fraud investigation summary per flagged transaction
---    Needs a paid account (AI functions are unavailable on trial accounts) and
---    the SNOWFLAKE.CORTEX_USER database role. The prompt carries behavioural
+--    Needs AI functions to be available on the account (they can be restricted
+--    on trial accounts) and the SNOWFLAKE.CORTEX_USER database role. The prompt carries behavioural
 --    facts only: no names, card numbers or other personal data.
 --    Change the model if it is not available in your region.
 -- ---------------------------------------------------------------------

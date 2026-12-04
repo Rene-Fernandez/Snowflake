@@ -121,7 +121,7 @@ resource "snowflake_grant_privileges_to_account_role" "governance_snowflake_db" 
 # (AI_COMPLETE) and Cortex Analyst. Snowflake grants it to PUBLIC by default;
 # the explicit grant keeps access in code if PUBLIC is later revoked. Analysts'
 # child roles (regional analysts, engineers, the Streamlit owner) inherit it.
-# AI functions are not available on trial accounts regardless of this grant.
+# AI functions can still be restricted on trial accounts regardless of this grant.
 resource "snowflake_grant_database_role" "analyst_cortex_user" {
   provider           = snowflake.admin
   database_role_name = "\"SNOWFLAKE\".\"CORTEX_USER\""

@@ -1,6 +1,6 @@
 # Demo Presentation Guide
 
-A speaker's guide for the Snowflake Fintech demo. Total time: about 42 minutes plus Q&A. Every step lists what to say, what to run and what the audience should notice.
+A speaker's guide for the Snowflake Fintech demo. Total time: about 45 minutes plus Q&A. Every step lists what to say, what to run and what the audience should notice.
 
 ## Before you go on stage (10 minutes, off-camera)
 
@@ -29,9 +29,10 @@ Checklist:
   1. `make tf-streamlit-bootstrap-plan`, review, then `make tf-streamlit-bootstrap-apply` (creates `RL_STREAMLIT_APP` and its grants; the `streamlit` provider alias needs that role first).
   2. `make tf-apply` (stage, Streamlit app, Cortex grants, region mapping for the app role, and `SELECT` for analysts on semantic views; `GOLD` is a managed access schema, so that grant must come from Terraform and cannot be run from script 07).
   3. `make streamlit-deploy` (uploads the app files to `FINTECH_PROD.GOLD.STREAMLIT_STAGE`).
-  4. `make cortex-setup` (creates the semantic view and runs the sample queries; on a trial account it stops at the first `AI_COMPLETE` call, after the semantic view and its queries have worked, which is expected).
-  5. Open the app once in Snowsight so the first load is warm.
-- [ ] **Check whether AI functions work on this account.** Run `SELECT AI_COMPLETE('llama3.1-70b', 'Reply with: ready');`. On a trial account it fails with "not available for trial accounts" (verified on this account). If it fails, present the AI parts as a walkthrough (see segment 6) and do not claim live AI output. If the model name is rejected, pick another one your region supports.
+  4. `make cortex-setup` (creates the semantic view and runs the sample queries; if AI functions are restricted on the account it stops at the first `AI_COMPLETE` call, after the semantic view and its queries have worked).
+  5. `make rag-setup` (generates the policy PDF, uploads it to `@FINTECH_PROD.GOLD.POLICY_DOCS_STAGE`, parses it, chunks it and creates the Cortex Search service `FRAUD_POLICY_SEARCH_SERVICE`). Run `make tf-apply` first: it grants `CREATE CORTEX SEARCH SERVICE` and `USAGE` on the service. The first index build takes a minute or two; check `SHOW CORTEX SEARCH SERVICES IN SCHEMA FINTECH_PROD.GOLD;` until `indexing_state` and `serving_state` are `ACTIVE`.
+  6. Run `make streamlit-deploy` again after any change to the app files (it uploads the current code, including the RAG panel), then open the app once in Snowsight so the first load is warm.
+- [ ] **Check whether AI functions work on this account.** Run `SELECT AI_COMPLETE('llama3.1-70b', 'Reply with: ready');`. AI functions can be restricted on trial accounts; on this account `AI_COMPLETE` and `AI_PARSE_DOCUMENT` both worked when tested on 2026-12-04, but check again before presenting. If it fails, present the AI parts as a walkthrough (see segment 6) and do not claim live AI output. If the model name is rejected, pick another one in the sidebar dropdown.
 - [ ] **Optional, for a live persona switch in Snowsight.** As `ACCOUNTADMIN`: `GRANT ROLE RL_ANALYST_NA TO USER <your_user>;` (and `RL_ANALYST_EU`, `RL_DATA_ANALYST`). Undo with `REVOKE`. The demo roles are otherwise granted only to `SVC_ADMIN`, which cannot sign in to Snowsight.
 
 ## The story in one sentence
@@ -48,7 +49,7 @@ Checklist:
 | 3 | Governance: masking and row access | 7 min | Same query, four different answers |
 | 4 | FinOps: monitors and multi-cluster | 6 min | Monitors, cost views, clusters scaling out |
 | 5 | Resilience: Time Travel, UNDROP, clones | 7 min | Restore, undrop, zero bytes cloned |
-| 6 | GenAI and Streamlit fraud app | 7 min | Semantic layer, AI explanation, masked app |
+| 6 | GenAI, policy RAG and Streamlit fraud app | 10 min | Semantic layer, PDF to Cortex Search, cited policy clauses, masked app |
 | 7 | Wrap-up | 2 min | Decisions and next steps |
 
 ---
@@ -201,7 +202,7 @@ snow sql -c fintech_dbt -f scripts/06_refresh_dev_clone.sql
 
 **Say:** Everything so far protects the data. Now we put an AI layer and an app on the same governed tables: no extract, no second copy, no external AI service.
 
-**If AI functions are unavailable on this account** (trial): run everything except the AI buttons and the `AI_COMPLETE` queries, walk through `scripts/07_cortex_semantic_setup.sql` section 3 as code, and say plainly that AI output needs a paid account. The app's rule-based evidence works either way.
+**If AI functions are unavailable on this account** (they can be restricted on trial accounts): run everything except the AI buttons and the `AI_COMPLETE` and `AI_PARSE_DOCUMENT` steps, walk through those parts of the scripts as code, and say plainly that they did not run. The semantic view, the app's rule-based evidence and, once the policy chunks exist, the Cortex Search retrieval (which uses no LLM) work either way.
 
 ### 6a. Semantic layer and Cortex Analyst (2.5 min)
 
@@ -228,9 +229,31 @@ snow sql -c fintech_dbt -q "SELECT * FROM SEMANTIC_VIEW(FINTECH_PROD.GOLD.FINTEC
 
 **Say:** Cortex Analyst shows the SQL it generated. That SQL runs as the person asking, so masking and row access still apply.
 
-**Not verified here:** the Cortex Analyst chat itself could not be run on the trial account. Rehearse these three questions before presenting.
+**Not verified here:** the Cortex Analyst chat itself has not been run. Rehearse these three questions before presenting.
 
-### 6b. The Streamlit app (3.5 min)
+### 6b. Policy RAG: PDF to Cortex Search (3 min)
+
+**Say:** Not everything a fraud analyst needs is in a table. The rules live in a PDF. We keep that PDF in Snowflake too and make it searchable, with no external vector database and no copy of the document leaving the platform.
+
+**Show in your editor:** `scripts/08_rag_cortex_search_setup.sql`, top to bottom, in five steps:
+
+1. **Stage:** `POLICY_DOCS_STAGE` with a directory table and server-side encryption. `PUT` uploads `data/policies/fintech_fraud_compliance_policy_2026.pdf` (a fictional, 4-page "Global Fintech Fraud Detection & Escalation Policy (v2026.1)" generated by `scripts/generate_policy_pdf.py`).
+2. **Parse:** `AI_PARSE_DOCUMENT` in `LAYOUT` mode returns the text with headings and tables as markdown. Mention that the design called for `SNOWFLAKE.CORTEX.PARSE_DOCUMENT`, which new accounts are blocked from; `AI_PARSE_DOCUMENT` is its replacement.
+3. **Chunk:** `SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER` with the `markdown` format, 600 characters and 100 overlap, gives 17 chunks in `POLICY_CHUNKS`, mostly one to three clauses each.
+4. **Index:** `CREATE CORTEX SEARCH SERVICE FRAUD_POLICY_SEARCH_SERVICE`, hybrid vector plus keyword search on `chunk_text`, target lag 1 day, built on `WH_ANALYTICS_L`.
+5. **Query:** `SNOWFLAKE.CORTEX.SEARCH_PREVIEW`, the part that needs no LLM.
+
+**Run (retrieval only, no LLM):**
+
+```bash
+snow sql -c fintech_dbt -q "SELECT r.value:chunk_id::STRING AS chunk_id, r.value:\"@scores\":cosine_similarity::FLOAT AS cosine_similarity, LEFT(r.value:chunk_text::STRING, 110) AS chunk_text FROM TABLE(FLATTEN(PARSE_JSON(SNOWFLAKE.CORTEX.SEARCH_PREVIEW('FINTECH_PROD.GOLD.FRAUD_POLICY_SEARCH_SERVICE', '{\"query\": \"is step-up authentication required for a 7,000 dollar payment\", \"columns\": [\"chunk_id\", \"chunk_text\"], \"limit\": 3}'))['results'])) r"
+```
+
+**Notice (verified in a scratch copy of the pipeline):** the top hit is the Step-Up Authentication chunk (about 0.63), which holds clause 4.1: every transaction above USD 5,000 needs step-up, for every segment. The question never says "clause" or "mandatory": the match is semantic. Scores are cosine similarity only; the service ranks with a hybrid of vector and keyword signals, so the order is not always by that score.
+
+**Say:** Each hit carries the chunk id and the clause number, so an answer can be traced back to the PDF.
+
+### 6c. The Streamlit app (3.5 min)
 
 **Show in Snowsight:** Projects, then Streamlit, then "Fraud Detection & Risk Investigation" (`FINTECH_PROD.GOLD.FRAUD_DETECTION_APP`).
 
@@ -238,9 +261,10 @@ snow sql -c fintech_dbt -q "SELECT * FROM SEMANTIC_VIEW(FINTECH_PROD.GOLD.FINTEC
 2. **Filters.** Set Region to North America only. Expect about $4,964,896, 0.54 percent and 475. Mention risk rating, country, merchant category and date range as the other filters.
 3. **Suspicious transactions table.** Elevated-risk customers or high amounts, top 500 by amount. Point at the card numbers: they show as `************4948`, masked.
 4. **Investigate.** Click the first row (about $7,143, a Mexico transaction by a US customer). The Evidence panel lists the factors: 12.4 times the customer's average, cross-border, already flagged, customer rated HIGH.
-5. **AI Fraud Investigator.** Click "Explain with AI". On a paid account the model writes three bullets and a next step from behavioural facts only (no names or card numbers). On a trial account the app shows the real error and keeps the evidence panel; say so instead of working around it.
+5. **Retrieved Policy Clauses (RAG).** Under the evidence, the expander lists the policy chunks that apply to this transaction, each with its chunk id, a cosine similarity score and the facet it matched on. The app runs one search per facet (transaction limits, step-up authentication, merchant category, plus KYC, risk rating or card freeze when they apply) and merges the results, because one long query tends to be dominated by a single facet. For this $7,143 MASS_MARKET transaction expect the Step-Up Authentication chunk (clause 4.1, over USD 5,000), the single-transaction limits chunk (clause 3.1) and the anomaly-versus-average clause (6.5). Be honest about the weaker hits: for this transaction the card-freeze search also returns the "Replacement card" clause, which is a loose match.
+6. **AI Fraud Investigator.** Click "Explain with AI". The model writes three bullets and a next step from the behavioural facts and the retrieved clauses, and is told to cite clause numbers. Verified in a scratch copy as the app's owner role: the answer cited clauses 6.5, 3.1, 4.1 and 4.2. Use the model dropdown in the sidebar to switch models. No names or card numbers are sent. If AI functions are restricted on the account, the app shows the real error and keeps the evidence and the retrieved clauses; say so instead of working around it.
 
-### 6c. RBAC and masking inside the app (1 min), the honest version
+### 6d. RBAC and masking inside the app (1 min), the honest version
 
 **Say:** Look at the banner at the top: the app runs with its owner's rights, as role `RL_STREAMLIT_APP`.
 
@@ -248,6 +272,7 @@ snow sql -c fintech_dbt -q "SELECT * FROM SEMANTIC_VIEW(FINTECH_PROD.GOLD.FINTEC
 - So the owner is a masked-only role: it inherits the analyst role and is not exempt from any policy. Nobody can get clear-text PII through this app, whoever opens it. We tested the same app code as the engineer role and it shows clear card numbers, which is exactly what we avoid.
 - **The trade-off, say it before you are asked:** every viewer sees the same data (all regions, masked). A regional analyst who opens this app sees all regions. Per-persona filtering is shown in segment 3.
 - **The path to per-viewer access:** restricted caller's rights, which need the container runtime. That is the next step, not something this app does today.
+- The policy search has the same property: the app queries the service as its owner role, so every viewer retrieves the same policy text. That is fine for a company-wide policy document, but not for a document that differs by audience.
 
 **Optional live proof (if you pre-granted the roles):** in a Snowsight worksheet, switch to `RL_ANALYST_NA` and run `SELECT transaction_country, COUNT(*) FROM FINTECH_PROD.GOLD.FCT_TRANSACTIONS GROUP BY 1;`. Only CA, MX and US come back. Run it as `RL_DATA_ANALYST` and all eleven countries appear.
 
@@ -276,6 +301,9 @@ Four takeaways:
 | Why does the analyst see masked data but the engineer does not? | Engineers need clear text to build the marts. The policies exempt the engineer role explicitly because it inherits the analyst role. |
 | Does the Streamlit app enforce each user's access? | No. It runs with its owner's rights as a masked-only role, so every viewer sees the same masked data. Per-viewer enforcement needs restricted caller's rights on the container runtime. |
 | Does the app use the legacy `SNOWFLAKE.CORTEX.COMPLETE`? | No. New accounts are blocked from legacy `SNOWFLAKE.CORTEX.*` functions; the app and scripts use `AI_COMPLETE`. |
+| Why `AI_PARSE_DOCUMENT` and not `SNOWFLAKE.CORTEX.PARSE_DOCUMENT`? | New accounts are blocked from the legacy `SNOWFLAKE.CORTEX.*` functions, and `PARSE_DOCUMENT` is one of them. `AI_PARSE_DOCUMENT` is the replacement and supports the same `LAYOUT` mode. |
+| Do you need a separate vector database for RAG? | No. Cortex Search indexes the chunk table inside Snowflake, refreshes with a target lag, and is governed by the same roles. The PDF, the chunks and the index all stay in the account. |
+| How do you know the answer comes from the policy? | The prompt contains only the retrieved clauses and says to cite clause numbers; the app shows the same chunks next to the answer. It reduces, but does not remove, the chance of an unsupported statement, which is why the output is labelled decision support. |
 | Can the AI see customer PII? | No. The prompt carries behavioural facts only: amounts, countries, risk rating, KYC status. Names, card numbers and contact details are never sent. |
 | Why a semantic view and not a YAML file on a stage? | Snowflake recommends semantic views for new work: access control is schema-level and there is no file to manage. |
 
@@ -285,10 +313,13 @@ Four takeaways:
 - Resource monitor emails go to account admins only until `finops_notify_users` is set.
 - `ACCOUNT_USAGE` views lag by hours, so cost data is not instant.
 - The local virtual environment uses Python 3.9. An upgrade to 3.10 or later is advisable.
-- AI functions (`AI_COMPLETE`) are not available on trial accounts. The AI explanation was written against the documented syntax and could not be run on this account; the rest of the app and the semantic view were tested against live data.
+- AI functions can be restricted on trial accounts. On this account `AI_COMPLETE` and `AI_PARSE_DOCUMENT` worked when tested on 2026-12-04, so the AI explanation and the PDF parsing have run, but availability is the account's, not the repository's: recheck before presenting.
+- The policy PDF is synthetic and fictional. Its thresholds were written to match the mock data and are not real company policy.
+- Retrieval quality is only as good as the chunks and the questions: one combined query missed the step-up clause in testing, which is why the app searches per facet. Scores are cosine similarity and do not fully determine the ranking.
+- The RAG pipeline (script 08, the search-service grants and the app's policy panel) was verified in a scratch schema as the app's owner role. The production `FRAUD_POLICY_SEARCH_SERVICE` is created by `make rag-setup` after `make tf-apply`; rehearse it once.
 - The Streamlit app's owner's-rights model means a regional analyst who can open the app sees every region, masked.
 - `streamlit=1.51.0` in `streamlit/environment.yml` was a supported version in Snowflake's November 2025 release notes; check the version picker in Snowsight if the app will not start.
-- The Terraform changes are applied, but the Cortex Analyst chat and the deployed Streamlit app have not been run end to end by anyone yet. Rehearse segment 6 once before presenting.
+- The Cortex Analyst chat has not been run by anyone yet, and the new policy RAG pieces have not run against the production `GOLD` schema. Rehearse segment 6 once before presenting.
 
 ## If something goes wrong live
 
@@ -300,8 +331,12 @@ Four takeaways:
 | Multicluster shows one cluster | Raise the load: `scripts/04_multicluster_demo.sh 30 6`. |
 | Any demo script leaves clutter | The scripts clean up after themselves. Re-running them is safe. |
 | App says "No transactions are visible to role RL_STREAMLIT_APP" | The region mapping row is missing. Run `make tf-apply` (resource `region_access_streamlit`) and reload. |
-| "Explain with AI" shows "not available for trial accounts" | Expected on a trial account. Use the evidence panel and say AI output needs a paid account. |
-| "Explain with AI" shows a model error | Type another model your region supports into the sidebar field "AI model". |
+| "Explain with AI" shows "not available for trial accounts" | AI functions are restricted on this account. Use the evidence panel and the retrieved clauses, and say AI output was not run. |
+| "Explain with AI" shows a model error | Pick another model in the sidebar dropdown, or choose "Other" and type a model your region supports. |
+| The expander says "Policy search is not available" | The search service is missing or the app role cannot use it. Run `make tf-apply` (USAGE on the service), then `make rag-setup`, then reload. Check `SHOW CORTEX SEARCH SERVICES IN SCHEMA FINTECH_PROD.GOLD;`. |
+| `make rag-setup` fails at `CREATE CORTEX SEARCH SERVICE` with insufficient privileges | `RL_DATA_ENGINEER` lacks `CREATE CORTEX SEARCH SERVICE` on `GOLD`. Run `make tf-apply`. |
+| `make rag-setup` cannot find the PDF to `PUT` | Run it from the repository root: the path in the script is relative. |
+| The search service exists but returns nothing | The first index build is still running. Wait until `indexing_state` is `ACTIVE`, and make sure `POLICY_CHUNKS` has rows. |
 | App will not start or shows a package error | Wrong Streamlit version in `streamlit/environment.yml`. Pick a version listed in Snowsight, then `make streamlit-deploy`. |
 | `GRANT` on the semantic view fails with "Not authorized in a managed access schema" | Do not grant from a script: only the schema owner can. Run `make tf-apply`; `terraform/roles.tf` grants analysts `SELECT` on semantic views. |
 | App opens blank or the files are missing | Run `make streamlit-deploy` to upload the app files to the stage. |

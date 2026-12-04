@@ -15,13 +15,16 @@ A generic Fintech domain: credit card transactions, banking ledgers, customer pr
 | Business | `GOLD` | Business-level aggregations |
 | Governance | `GOV` | Row access policies, masking policies, tags |
 | Semantic | `GOLD` | Semantic view `FINTECH_RISK_ANALYTICS` for Cortex Analyst (business definitions, synonyms, metrics) |
-| App | `GOLD` | Streamlit in Snowflake app `FRAUD_DETECTION_APP`, with AI explanations through `AI_COMPLETE` |
+| Policy RAG | `GOLD` | Fraud policy PDF on `POLICY_DOCS_STAGE`, parsed and chunked into `POLICY_CHUNKS`, indexed by Cortex Search service `FRAUD_POLICY_SEARCH_SERVICE` |
+| App | `GOLD` | Streamlit in Snowflake app `FRAUD_DETECTION_APP`, with retrieved policy clauses and AI explanations through `AI_COMPLETE` |
 
 ```
  files ──▶ BRONZE ──dbt (native, Tasks)──▶ SILVER ──▶ GOLD ──┬──▶ Semantic view ──▶ Cortex Analyst
                                                               │     (natural-language questions)
                                                               └──▶ Streamlit in Snowflake ──▶ AI_COMPLETE
                                                                     (fraud investigation, explanations)
+                                                                          ▲
+ policy PDF ──▶ AI_PARSE_DOCUMENT ──▶ chunks ──▶ Cortex Search ───────────┘ (cited policy clauses, RAG)
  GOV: tags, masking and row access policies are evaluated on every read, by every consumer above
  FinOps: resource monitors on every warehouse      Resilience: Time Travel, UNDROP, zero-copy clones
 ```
@@ -109,11 +112,13 @@ terraform apply
 | 6 | Resilience: Time Travel, `UNDROP`, zero-copy clones, DEV refresh | `scripts/05_resilience_demo.sql`, `scripts/05b_database_clone_demo.sql`, `scripts/06_refresh_dev_clone.sql` | run the scripts |
 | 7 | GenAI: Cortex Analyst semantic view and `AI_COMPLETE` fraud summaries | `scripts/07_cortex_semantic_setup.sql`, `terraform/roles.tf` | `make cortex-setup` |
 | 8 | Streamlit in Snowflake fraud detection app | `streamlit/`, `terraform/streamlit.tf` | `make streamlit-deploy`, then Snowsight > Projects > Streamlit |
+| 9 | Native RAG over the fraud policy PDF: parse, chunk, Cortex Search, cited clauses in the app | `scripts/generate_policy_pdf.py`, `scripts/08_rag_cortex_search_setup.sql`, `terraform/streamlit.tf` | `make rag-setup` (after `make tf-apply`), then `make streamlit-deploy` |
 
 Design decisions worth knowing:
 
 - **The Streamlit app runs with its owner's rights.** In the warehouse runtime, `CURRENT_ROLE()` inside the app is the owner, not the viewer, so policies keyed to the viewing role cannot tell viewers apart. The owner is therefore `RL_STREAMLIT_APP`, a masked-only role: the app can never show clear-text PII, but every viewer sees the same data (all regions, masked), and roles that inherit `RL_DATA_ANALYST` (including the regional analysts) can open it. Per-persona access control is shown in `scripts/03_governance_demo.sql`. Per-viewer enforcement inside the app needs restricted caller's rights, which require the container runtime and are not supported by this provider version's `snowflake_streamlit` resource.
-- **`AI_COMPLETE`, not `SNOWFLAKE.CORTEX.COMPLETE`.** New accounts are blocked from the legacy `SNOWFLAKE.CORTEX.*` functions. AI functions are also unavailable on trial accounts, so the AI explanation needs a paid account; the semantic view, its SQL queries and the app's rule-based evidence work without it.
+- **`AI_COMPLETE`, not `SNOWFLAKE.CORTEX.COMPLETE`.** New accounts are blocked from the legacy `SNOWFLAKE.CORTEX.*` functions. AI functions can also be restricted on trial accounts (they worked on this account when tested on 2026-12-04); where they are, the semantic view, its SQL queries and the app's rule-based evidence still work without them.
+- **`AI_PARSE_DOCUMENT`, not `SNOWFLAKE.CORTEX.PARSE_DOCUMENT`.** The legacy parser is blocked on new accounts; the replacement has the same `LAYOUT` mode. Chunking (`SPLIT_TEXT_RECURSIVE_CHARACTER`) and Cortex Search need no LLM. The app searches once per risk facet of the transaction and merges the hits, because a single combined query missed the step-up clause in testing. The policy PDF is synthetic.
 - **Semantic view, not a stage YAML.** Snowflake recommends semantic views for new work. PII columns are deliberately left out of the model.
 - **First Streamlit apply is targeted.** The `streamlit` provider alias connects as a role Terraform creates: `make tf-streamlit-bootstrap-plan`, then `make tf-streamlit-bootstrap-apply`, then `make tf-apply`.
 

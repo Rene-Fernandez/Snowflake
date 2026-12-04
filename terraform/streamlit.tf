@@ -61,6 +61,64 @@ resource "snowflake_grant_privileges_to_account_role" "engineer_semantic_view" {
 }
 
 # ---------------------------------------------------------------------
+# RAG over the fraud policy PDF (scripts/08_rag_cortex_search_setup.sql)
+# ---------------------------------------------------------------------
+# The engineer creates the Cortex Search service in GOLD.
+resource "snowflake_grant_privileges_to_account_role" "engineer_cortex_search" {
+  provider = snowflake.fintech
+
+  account_role_name = snowflake_account_role.data_engineer.name
+  privileges        = ["CREATE CORTEX SEARCH SERVICE"]
+
+  on_schema {
+    schema_name = snowflake_schema.this["PROD.GOLD"].fully_qualified_name
+  }
+}
+
+# GOLD is a managed access schema: only the schema owner (granted through the
+# fintech provider here) can grant on objects in it, so the engineer cannot grant
+# USAGE on the service they create. A FUTURE grant covers the service the script
+# creates; an ALL grant covers one that already exists. RL_STREAMLIT_APP inherits
+# RL_DATA_ANALYST, and is granted explicitly as well so the intent is visible:
+# the Streamlit app queries the service as its owner role.
+locals {
+  search_usage_roles = {
+    data_analyst  = snowflake_account_role.data_analyst.name
+    streamlit_app = snowflake_account_role.streamlit_app.name
+  }
+}
+
+resource "snowflake_grant_privileges_to_account_role" "search_service_usage_all" {
+  for_each = local.search_usage_roles
+  provider = snowflake.fintech
+
+  account_role_name = each.value
+  privileges        = ["USAGE"]
+
+  on_schema_object {
+    all {
+      object_type_plural = "CORTEX SEARCH SERVICES"
+      in_schema          = snowflake_schema.this["PROD.GOLD"].fully_qualified_name
+    }
+  }
+}
+
+resource "snowflake_grant_privileges_to_account_role" "search_service_usage_future" {
+  for_each = local.search_usage_roles
+  provider = snowflake.fintech
+
+  account_role_name = each.value
+  privileges        = ["USAGE"]
+
+  on_schema_object {
+    future {
+      object_type_plural = "CORTEX SEARCH SERVICES"
+      in_schema          = snowflake_schema.this["PROD.GOLD"].fully_qualified_name
+    }
+  }
+}
+
+# ---------------------------------------------------------------------
 # The app owner sees all countries (masked), like the global analyst
 # ---------------------------------------------------------------------
 resource "snowflake_execute" "region_access_streamlit" {

@@ -26,6 +26,9 @@ import streamlit as st
 from snowflake.snowpark.context import get_active_session
 
 DB = "FINTECH_PROD.GOLD"
+# Cortex Search service over the fraud policy PDF (scripts/08_rag_cortex_search_setup.sql)
+SEARCH_SERVICE = f"{DB}.FRAUD_POLICY_SEARCH_SERVICE"
+POLICY_HITS = 4
 FCT = f"{DB}.FCT_TRANSACTIONS"
 DIM = f"{DB}.DIM_CUSTOMERS"
 
@@ -171,15 +174,94 @@ def evidence(txn: pd.Series, profile, baseline) -> list:
     return facts
 
 
-def build_prompt(txn: pd.Series, profile, baseline) -> str:
-    """Behavioural facts only: no names, card numbers or other personal data."""
+def policy_queries(txn: pd.Series, profile, baseline) -> list:
+    """One search per risk facet of the transaction: [(facet, query)].
+
+    A single long query tends to be dominated by one facet (for example the cross-border limit) and
+    misses others (step-up authentication, merchant category, KYC). Embeddings do not know that
+    USD 6,200 is above USD 5,000, so each facet is asked as its own question and the results are merged.
+    """
+    avg = float(baseline["AVG_AMOUNT"]) if baseline is not None and pd.notna(baseline["AVG_AMOUNT"]) else 0.0
+    amount = float(txn["AMOUNT"])
+    where = "cross-border" if bool(txn["IS_CROSS_BORDER"]) else "domestic"
+    queries = [
+        ("transaction limits",
+         f"{where} transaction limit for a {profile['CUSTOMER_SEGMENT']} customer, USD {amount:,.0f} "
+         f"in {txn['TRANSACTION_COUNTRY']}"),
+        ("step-up authentication",
+         f"is step-up authentication required for a USD {amount:,.0f} payment ({txn['CHANNEL']} channel)"),
+        ("merchant category",
+         f"purchase of USD {amount:,.0f} at a {txn['MERCHANT_CATEGORY']} merchant, high-risk merchant category"),
+    ]
+    if profile["KYC_STATUS"] != "VERIFIED":
+        queries.append(("KYC status", f"transaction restrictions when KYC status is {profile['KYC_STATUS']}"))
+    if profile["RISK_RATING"] == "HIGH" or (avg > 0 and amount >= 3 * avg):
+        queries.append(("risk rating / anomaly",
+                        "customer with a HIGH risk rating or an amount far above the customer average"))
+    if bool(txn["IS_FRAUD"]):
+        queries.append(("card freeze", "how quickly must a card be frozen after confirmed fraud"))
+    return queries
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def search_policy(query: str, limit: int = 2) -> list:
+    """Retrieve policy chunks from the Cortex Search service. Returns [{chunk_id, chunk_text, score}]."""
+    payload = json.dumps({"query": query, "columns": ["chunk_id", "chunk_text"], "limit": limit})
+    raw = get_active_session().sql(
+        "SELECT SNOWFLAKE.CORTEX.SEARCH_PREVIEW(?, ?) AS hits", params=[SEARCH_SERVICE, payload]
+    ).collect()[0][0]
+    hits = []
+    for r in json.loads(raw).get("results", []):
+        scores = r.get("@scores") or {}
+        hits.append({
+            "chunk_id": r.get("chunk_id"),
+            "chunk_text": r.get("chunk_text", ""),
+            "score": scores.get("cosine_similarity"),
+        })
+    return hits
+
+
+def retrieve_policy(queries: list, per_query: int = 2, total: int = POLICY_HITS + 1) -> list:
+    """Run every facet query, keep the best hits, drop duplicate chunks, order by relevance."""
+    best = {}
+    for facet, query in queries:
+        for hit in search_policy(query, per_query):
+            known = best.get(hit["chunk_id"])
+            if known is None or (hit["score"] or 0) > (known["score"] or 0):
+                best[hit["chunk_id"]] = {**hit, "facet": facet}
+    ranked = sorted(best.values(), key=lambda h: h["score"] or 0, reverse=True)
+    return ranked[:total]
+
+
+def clause_title(chunk_text: str) -> str:
+    """First markdown heading of a chunk, for example '3.1 Single-transaction limits by segment'.
+    A chunk can hold several clauses; the others are counted."""
+    heads = [ln.lstrip("# ").strip() for ln in chunk_text.splitlines() if ln.startswith("#")]
+    if not heads:
+        return chunk_text[:60]
+    return heads[0] if len(heads) == 1 else f"{heads[0]} (+{len(heads) - 1} more in this chunk)"
+
+
+def show_chunk(chunk_text: str) -> str:
+    """Markdown headings inside a chunk become bold lines, so chunks do not render with huge titles."""
+    return "\n".join(f"**{ln.lstrip('# ').strip()}**" if ln.startswith("#") else ln for ln in chunk_text.splitlines())
+
+
+def build_prompt(txn: pd.Series, profile, baseline, clauses=None) -> str:
+    """Behavioural facts only (no names, card numbers or other personal data), plus any retrieved policy clauses."""
     p, b = profile, baseline
     avg = float(b["AVG_AMOUNT"]) if b is not None and pd.notna(b["AVG_AMOUNT"]) else 0.0
     mx = float(b["MAX_AMOUNT"]) if b is not None and pd.notna(b["MAX_AMOUNT"]) else 0.0
+    source = "facts and policy clauses" if clauses else "facts"
+    cite = "When a policy clause applies, cite its clause number (for example 'clause 4.1') in the bullet.\n" if clauses else ""
+    policy = ""
+    if clauses:
+        policy = "\nPolicy clauses retrieved from the compliance policy:\n" + "\n---\n".join(h["chunk_text"] for h in clauses)
     return (
-        "You are a fraud analyst assistant. Using ONLY the facts below, write 3 short bullet points explaining "
+        f"You are a fraud analyst assistant. Using ONLY the {source} below, write 3 short bullet points explaining "
         "why this card transaction looks anomalous, then one line with a recommended next step. Do not invent "
         "facts. This is decision support, not a verdict.\n"
+        f"{cite}"
         f"Transaction: amount USD {float(txn['AMOUNT']):.2f}, merchant category {txn['MERCHANT_CATEGORY']}, "
         f"channel {txn['CHANNEL']}, status {txn['STATUS']}, transaction country {txn['TRANSACTION_COUNTRY']}, "
         f"customer home country {txn['CUSTOMER_COUNTRY']}, cross-border {bool(txn['IS_CROSS_BORDER'])}, "
@@ -189,6 +271,7 @@ def build_prompt(txn: pd.Series, profile, baseline) -> str:
         f"{int(p['FRAUD_TRANSACTION_COUNT'])} flagged as fraud, elevated risk {bool(p['IS_ELEVATED_RISK'])}.\n"
         f"Customer baseline: average completed amount USD {avg:.2f}, largest USD {mx:.2f}, "
         f"used {int(b['COUNTRIES_USED'])} countries."
+        f"{policy}"
     )
 
 
@@ -318,19 +401,49 @@ st.markdown("**Evidence**")
 for fact in evidence(txn, profile, baseline) or ["No rule-based anomaly factors found."]:
     st.write(md(f"- {fact}"))
 
-key = f"ai_{txn['TRANSACTION_ID']}_{model}"
+# Retrieval-augmented generation: the clauses of the policy PDF that match this transaction
+policy_hits, policy_error = [], None
+try:
+    policy_hits = retrieve_policy(policy_queries(txn, profile, baseline))
+except Exception as exc:  # noqa: BLE001 - the app still works without the search service
+    policy_error = str(exc)
+
+with st.expander("Retrieved Policy Clauses (RAG)", expanded=True):
+    if policy_error:
+        st.warning(f"Policy search is not available: {policy_error}")
+        st.caption(
+            "Run scripts/08_rag_cortex_search_setup.sql (make rag-setup) and terraform apply "
+            "(USAGE on the search service) to enable it."
+        )
+    elif not policy_hits:
+        st.write("No policy clause matched this transaction.")
+    else:
+        st.caption(
+            f"Source: fintech_fraud_compliance_policy_2026.pdf, found with Cortex Search "
+            f"({SEARCH_SERVICE.split('.')[-1]}). One search per risk facet of this transaction, merged and ranked."
+        )
+        for rank, hit in enumerate(policy_hits, start=1):
+            score = f"{hit['score']:.2f}" if hit["score"] is not None else "n/a"
+            st.markdown(md(f"**{rank}. Clause {clause_title(hit['chunk_text'])}**  \n"
+                           f"`{hit['chunk_id']}` · relevance (cosine similarity) {score} · matched on: {hit['facet']}"))
+            st.markdown(md(show_chunk(hit["chunk_text"])))
+            if rank < len(policy_hits):
+                st.divider()
+
+key = f"ai_{txn['TRANSACTION_ID']}_{model}_{'rag' if policy_hits else 'norag'}"
 if st.button("Explain with AI", type="primary"):
     with st.spinner("Asking the model..."):
         try:
-            st.session_state[key] = ai_explain(model, build_prompt(txn, profile, baseline))
+            st.session_state[key] = ai_explain(model, build_prompt(txn, profile, baseline, policy_hits))
         except Exception as exc:  # noqa: BLE001 - show the real reason to the presenter
             st.session_state[key] = None
             st.error(f"AI_COMPLETE failed: {exc}")
             st.info(
-                "AI functions are not available on trial accounts, need the SNOWFLAKE.CORTEX_USER database role, "
+                "AI functions can be restricted on trial accounts, need the SNOWFLAKE.CORTEX_USER database role, "
                 "and each model is available only in some regions. The rule-based evidence above still applies."
             )
 if st.session_state.get(key):
     st.markdown("**AI explanation**")
     st.write(md(st.session_state[key]))
-    st.caption(f"Model: {model}. Generated from behavioural facts only (no names or card numbers). Decision support, not a verdict.")
+    basis = "behavioural facts and the retrieved policy clauses" if policy_hits else "behavioural facts"
+    st.caption(f"Model: {model}. Generated from {basis} only (no names or card numbers). Decision support, not a verdict.")
