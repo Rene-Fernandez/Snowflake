@@ -1,17 +1,24 @@
 # =====================================================================
 # dbt_ops.tf
-# Streamlit in Snowflake app "dbt Ops: Pipeline Board" (streamlit/dbt_ops_app.py),
-# a read-only board of the native dbt project: last run, models, tests, task graph
-# and the lineage DAG. It reads Snowflake metadata and never runs anything.
+# Streamlit in Snowflake app "dbt Ops: Pipeline Board" (streamlit/dbt_ops_app.py):
+# last run, models, tests, task graph, the lineage DAG, the source and compiled SQL of
+# each model, and a button that starts the existing run task.
 #
 # It reuses the fraud app's owner role, RL_STREAMLIT_APP (masked-only, owner's rights;
-# see streamlit.tf for what that means for viewers). That role needs a little more
-# read access than the fraud app does, and nothing that can change the pipeline:
+# see streamlit.tf for what that means for viewers). That role gets:
 #   * USAGE on FINTECH_PROD.OPS
-#   * MONITOR on the tasks (see them and their history; not run or resume them)
+#   * MONITOR on the tasks (see them and their history)
+#   * OPERATE on TASK_DBT_RUN, so the board can EXECUTE TASK it. The task runs as its
+#     owner (RL_DATA_ENGINEER) on WH_DBT_M with the task's own definition: the app cannot
+#     change what runs. (OPERATE would also allow suspend and resume; the app never does.)
 #   * MONITOR on the dbt project (execution history and run logs; not execute it)
+#   * READ on the Git repository and USAGE on a plain-text file format, to show the model
+#     source at the commit the live dbt project was deployed from
 #   * USAGE on WH_INGESTION_XS: the board runs on an XS warehouse, so opening it does
 #     not wake WH_ANALYTICS_L (Large, 8 credits an hour)
+#
+# Because of owner's rights, EVERY viewer of the app can press the run button. So only
+# RL_DATA_ENGINEER (and the roles above it) may open the app, not the analysts.
 #
 # Deploy order
 #   1. terraform apply (grants, stage and app object)
@@ -70,6 +77,55 @@ resource "snowflake_execute" "dbt_ops_project_monitor" {
   depends_on = [snowflake_grant_privileges_to_account_role.dbt_ops_ops_schema]
 }
 
+# Lets the board start the run task by hand (EXECUTE TASK). One task only.
+resource "snowflake_grant_privileges_to_account_role" "dbt_ops_run_task" {
+  provider = snowflake.fintech
+
+  account_role_name = snowflake_account_role.streamlit_app.name
+  privileges        = ["OPERATE"]
+
+  on_schema_object {
+    object_type = "TASK"
+    object_name = "${snowflake_schema.this["PROD.OPS"].fully_qualified_name}.\"TASK_DBT_RUN\""
+  }
+}
+
+# To show model source: a file format that returns a whole file as one value, and READ on the
+# repository stage. Re-run the GRANT if the Git repository object is ever replaced.
+resource "snowflake_file_format_csv" "dbt_ops_text" {
+  provider = snowflake.fintech
+
+  database = snowflake_schema.this["PROD.OPS"].database
+  schema   = snowflake_schema.this["PROD.OPS"].name
+  name     = "TEXT_FILE_FORMAT"
+
+  field_delimiter  = "NONE"
+  record_delimiter = "NONE"
+  skip_header      = 0
+  comment          = "Reads a whole text file as one value (model source in the dbt Ops board)."
+}
+
+resource "snowflake_grant_privileges_to_account_role" "dbt_ops_text_format" {
+  provider = snowflake.fintech
+
+  account_role_name = snowflake_account_role.streamlit_app.name
+  privileges        = ["USAGE"]
+
+  on_schema_object {
+    object_type = "FILE FORMAT"
+    object_name = snowflake_file_format_csv.dbt_ops_text.fully_qualified_name
+  }
+}
+
+resource "snowflake_execute" "dbt_ops_repo_read" {
+  provider = snowflake.fintech
+
+  execute = "GRANT READ ON GIT REPOSITORY FINTECH_PROD.OPS.FINTECH_REPO TO ROLE ${snowflake_account_role.streamlit_app.name}"
+  revert  = "REVOKE READ ON GIT REPOSITORY FINTECH_PROD.OPS.FINTECH_REPO FROM ROLE ${snowflake_account_role.streamlit_app.name}"
+
+  depends_on = [snowflake_grant_privileges_to_account_role.dbt_ops_ops_schema]
+}
+
 resource "snowflake_grant_privileges_to_account_role" "dbt_ops_warehouse" {
   provider = snowflake.fintech
 
@@ -115,11 +171,11 @@ resource "snowflake_streamlit" "dbt_ops" {
   depends_on = [snowflake_grant_privileges_to_account_role.dbt_ops_warehouse]
 }
 
-# Same audience as the fraud app: analysts and the roles that inherit RL_DATA_ANALYST.
+# Engineers (and the roles above them) only: the board can start a dbt run.
 resource "snowflake_grant_privileges_to_account_role" "dbt_ops_usage" {
   provider = snowflake.streamlit
 
-  account_role_name = snowflake_account_role.data_analyst.name
+  account_role_name = snowflake_account_role.data_engineer.name
   privileges        = ["USAGE"]
 
   on_schema_object {
