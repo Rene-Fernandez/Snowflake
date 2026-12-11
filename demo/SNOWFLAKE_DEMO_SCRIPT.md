@@ -82,13 +82,23 @@ Keep this short: it is a plus feature, not the main act. You also plant a seed f
 - Cell 1.1: `SHOW DBT PROJECTS`. One object, `FINTECH_DBT`.
 - Cell 1.2: `SHOW TASKS`. `TASK_DBT_RUN` has a schedule, `TASK_DBT_TEST` runs `AFTER` it. The schedule is defined and suspended on purpose.
 - Cell 1.3: recent task executions. (Uses `ACCOUNT_USAGE`, which lags. If it is empty, say the history is outside the window and skip.)
-- Optional cell 1.5: `EXECUTE TASK`. Only if you rehearsed it. It rebuilds the marts and takes a minute or two.
+- Cell 1.4, **the task graph as data**: `TASK_DEPENDENTS` returns one row per task, with a `predecessors` column. That column is the arrows of the DAG.
+- Cell 1.5, optional: `EXECUTE TASK` (uncomment the line). About 25 seconds for the 6 models. Only if you rehearsed it.
+- Cell 1.6: **watch it run.** Rerun it every few seconds: `SCHEDULED`, `EXECUTING`, `SUCCEEDED`.
+- Cell 1.7: **what dbt did.** First the execution history as a table (command, args, state, warehouse, dbt version), then the log lines of that run: `1 of 6 OK created sql view model SILVER.stg_customers`, and so on. Run it **before** cell 1.8, or it shows the test log.
+- Cell 1.8: **the 24 tests.** `EXECUTE DBT PROJECT ... ARGS = 'test --target prod'`, about 15 to 20 seconds, read-only. Run cell 1.7 again afterwards to list the 24 `PASS` lines.
+- Cell 1.9: `last_altered` on the 6 models, proof they were rebuilt just now.
+- Cell 1.10: **the DAG, from Snowflake's lineage.** `SNOWFLAKE.CORE.GET_LINEAGE` returns the edges (`STG_CUSTOMERS` and `STG_TRANSACTIONS` into `DIM_CUSTOMERS`) and records which task built it.
 
-**Say, then run cell 1.4 and open `dim_customers.sql` in the Workspace:**
+**Two honest points about the task graph.** First, with the child task suspended, `EXECUTE TASK` runs only `TASK_DBT_RUN`: in the 11 December check the task history showed one run and no test task. That is why the tests are a separate cell (1.8). If you want the real chain, resume `TASK_DBT_TEST` before the run and suspend it again after: cell 1.2 of `01` suspends it, and the scoreboard fails if it is left running. Second, cell 1.10 is a lineage view of the tables, not a view of the dbt project's own graph.
+
+**The DAG as a picture, in the UI** (menu names change between releases, and I have not opened these in Snowsight, so look at them in your dry run): in Snowsight, open the task in Catalog (Database Explorer) or under Monitoring, Task History, where a task graph view exists, and open `DIM_CUSTOMERS` and look for its Lineage tab (lineage needs Enterprise edition or higher). The dbt project in a Workspace is the other place to look for model lineage.
+
+**Say, then run cell 1.11 and open `dim_customers.sql` in the Workspace:**
 
 > "Remember this one line. A customer is elevated risk if the rating is HIGH **or** if they have any fraud-flagged transaction. That rule exists in exactly one place: this dbt model. We will see what happens to it in a few minutes."
 
-**Notice:** cell 1.4 returns the elevated-risk customers by segment. Remember the first two rows: MASS_MARKET 2,508 and AFFLUENT 1,119 (the others are SMALL_BUSINESS 507 and PREMIUM 353).
+**Notice:** cell 1.11 returns the elevated-risk customers by segment. Remember the first two rows: MASS_MARKET 2,508 and AFFLUENT 1,119 (the others are SMALL_BUSINESS 507 and PREMIUM 353).
 
 **If asked:** the dbt version is pinned (1.10.15) because the account default (1.9.4) rejects the test syntax in use.
 
