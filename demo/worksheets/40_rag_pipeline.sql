@@ -15,32 +15,54 @@ USE SCHEMA FINTECH_PROD.GOLD;
 SELECT relative_path, size, last_modified FROM DIRECTORY(@FINTECH_PROD.GOLD.POLICY_DOCS_STAGE);
 
 -- ▶ CELL 4.2  STEP A, parse. One function call, no OCR service to run. LAYOUT mode keeps headings and tables as markdown.
---             Temporary table: it disappears with the session. Takes a few seconds.
+--             Takes about 30 seconds the first time: say what it is doing while you wait.
+--             Cleaning, same as the production script: the parser returns the running page header and footer as text,
+--             and HTML-escapes ampersands. Both are fixed so they do not pollute the chunks.
+--             Temporary table: it disappears with the session.
 CREATE OR REPLACE TEMPORARY TABLE FINTECH_PROD.GOLD.DEMO_POLICY_TEXT AS
-SELECT
-  'fintech_fraud_compliance_policy_2026.pdf' AS doc_name,
-  REPLACE(
+WITH parsed AS (
+  SELECT
+    'fintech_fraud_compliance_policy_2026.pdf' AS doc_name,
     AI_PARSE_DOCUMENT(
       TO_FILE('@FINTECH_PROD.GOLD.POLICY_DOCS_STAGE', 'fintech_fraud_compliance_policy_2026.pdf'),
       {'mode': 'LAYOUT'}
-    ):content::STRING,
-    CHR(38) || 'amp;', CHR(38)) AS content;
+    ):content::STRING AS raw_text
+),
+lines AS (
+  SELECT p.doc_name, f.index AS line_no, f.value::STRING AS line
+  FROM parsed p, LATERAL FLATTEN(SPLIT(p.raw_text, CHR(10))) f
+)
+SELECT
+  doc_name,
+  REPLACE(REPLACE(
+    ARRAY_TO_STRING(ARRAY_AGG(line) WITHIN GROUP (ORDER BY line_no), CHR(10)),
+    CHR(38) || 'amp;', CHR(38)),
+    CHR(38) || 'gt;', '>') AS content
+FROM lines
+WHERE line NOT LIKE 'Confidential - internal use only - Page %'
+  AND NOT (line ILIKE 'Global Fintech Fraud Detection%Escalation Policy (v2026.1)' AND line NOT LIKE '#%')
+GROUP BY doc_name;
 
 SELECT doc_name, LENGTH(content) AS characters, LEFT(content, 500) AS preview FROM FINTECH_PROD.GOLD.DEMO_POLICY_TEXT;
 
 -- ▶ CELL 4.3  STEP B, chunk. Markdown-aware split, 600 characters, 100 overlap. Read-only preview.
+--             (Chunks of 40 characters or less are dropped when the real table is loaded.)
 SELECT c.index + 1 AS chunk_no, LENGTH(c.value::STRING) AS characters, LEFT(c.value::STRING, 80) AS starts_with
 FROM FINTECH_PROD.GOLD.DEMO_POLICY_TEXT d,
      LATERAL FLATTEN(SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER(d.content, 'markdown', 600, 100)) c
+WHERE LENGTH(TRIM(c.value::STRING)) > 40
 ORDER BY chunk_no;
 
--- ▶ CELL 4.4  LAB: chunk size is a design decision. Same text, bigger chunks. How many chunks now, and how long?
-SELECT COUNT(*) AS chunks, AVG(LENGTH(c.value::STRING))::INT AS avg_characters
+-- ▶ CELL 4.4  LAB: chunk size is a design decision. Same text, 1,500-character chunks, then 600. How many chunks, and how long?
+SELECT 1500 AS chunk_size, COUNT(*) AS chunks, AVG(LENGTH(c.value::STRING))::INT AS avg_characters
 FROM FINTECH_PROD.GOLD.DEMO_POLICY_TEXT d,
-     LATERAL FLATTEN(SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER(d.content, 'markdown', 1500, 100)) c;
-SELECT COUNT(*) AS chunks, AVG(LENGTH(c.value::STRING))::INT AS avg_characters
+     LATERAL FLATTEN(SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER(d.content, 'markdown', 1500, 100)) c
+WHERE LENGTH(TRIM(c.value::STRING)) > 40
+UNION ALL
+SELECT 600, COUNT(*), AVG(LENGTH(c.value::STRING))::INT
 FROM FINTECH_PROD.GOLD.DEMO_POLICY_TEXT d,
-     LATERAL FLATTEN(SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER(d.content, 'markdown', 600, 100)) c;
+     LATERAL FLATTEN(SNOWFLAKE.CORTEX.SPLIT_TEXT_RECURSIVE_CHARACTER(d.content, 'markdown', 600, 100)) c
+WHERE LENGTH(TRIM(c.value::STRING)) > 40;
 
 -- ▶ CELL 4.5  What is actually indexed: the chunk table (change tracking on, loaded with INSERT OVERWRITE
 --             so the search service keeps pointing at the same table)

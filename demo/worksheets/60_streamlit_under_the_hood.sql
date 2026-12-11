@@ -5,7 +5,8 @@
 -- "Explain with AI", then come back here.
 -- =====================================================================
 USE SECONDARY ROLES NONE;
-USE ROLE ACCOUNTADMIN;      -- only to read the app role's query history
+-- ACCOUNTADMIN only to read the app role's query history
+USE ROLE ACCOUNTADMIN;
 USE WAREHOUSE WH_SECURITY_XS;
 
 -- ▶ CELL 6.1  The app is an object in the schema, its code is files on a stage

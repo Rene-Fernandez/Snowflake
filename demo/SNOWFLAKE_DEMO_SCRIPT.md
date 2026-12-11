@@ -6,7 +6,7 @@ What is skipped on purpose: create, drop and undrop, clones, Time Travel, multi-
 
 ## How to use this
 
-1. Open Snowsight (Workspaces, or Projects > Worksheets) and create **one worksheet per file** in `demo/worksheets/`, named like the files. Paste each file in. Keep them as tabs in this order: `00`, `10`, `20`, `30`, `40`, `50`, `60`.
+1. Open Snowsight (Workspaces, or Projects > Worksheets) and create **one worksheet per file** in `demo/worksheets/`, named like the files. Paste each file in. Keep them as tabs in this order: `00`, `01`, `10`, `20`, `30`, `40`, `50`, `60`.
 2. Each file is split into cells marked `-- ▶ CELL n.n`. To run a cell, put the cursor inside the statement and press Cmd+Enter (Ctrl+Enter on Windows). Do not use Run All: some cells are labs you may want to skip.
 3. In each section below, **Say** is what you say, **Do** is which cell to run, **Notice** is what the audience should see, and **Lab** is the optional hands-on part. You can run a lab yourself, or hand the cell to the audience.
 4. Have two more tabs open: the architecture diagram (`docs/architecture.png`) and the Workspace with the repo files you will show (`dbt_project/models/marts/dim_customers.sql`, `scripts/07_cortex_semantic_setup.sql`, `streamlit/fraud_detection_app.py`).
@@ -26,17 +26,30 @@ The audience-facing story, in one sentence: **"The AI layer is not a second syst
 | 6 | The Streamlit app | 7 | `60` + app | The app is the same SQL as one owner role |
 | 7 | Wrap-up | 2 | | Four takeaways |
 
-## Before you go on (15 minutes, off stage)
+## Before every dry run and before you go on stage: `01_predemo_reset_and_check.sql`
 
-Run `00_preflight.sql` as `ACCOUNTADMIN`, cell by cell.
+`00_preflight.sql` is the one-time setup. **`01_predemo_reset_and_check.sql` is the one you run every time**, before each dry run and again 10 minutes before the real talk. It is safe to repeat. It takes about 2 minutes and about 0.2 credits.
 
-- [ ] **Cell 0.1** gives your own Snowsight user the demo roles so you can switch persona. `90_reset.sql` removes it after the talk.
-- [ ] **Cell 0.2: no resource monitor may be over quota.** If `used_credits` is at or above `credit_quota` for `RM_WH_ANALYTICS_L`, the analytics warehouse will not resume, and the analyst persona, the Streamlit app and the search index refresh all stop. The account monitor `RM_ACCOUNT` suspends every warehouse at 100%.
-- [ ] **Cell 0.3** must return text. If it errors, AI functions are restricted: present segments 3b, 4, 5 and 6 as a walkthrough of the code and say so.
-- [ ] **Cell 0.4** shows the semantic view, the search service (`indexing_state` and `serving_state` both `ACTIVE`) and the Streamlit app.
-- [ ] **Cell 0.5** shows 1 file and 17 chunks. **Cell 0.6** shows 100,000 transactions.
-- [ ] Open the Streamlit app once so the first load is warm.
-- [ ] Rehearse every lab cell once. The first call of each Cortex service is slower than the second.
+| Cell | What it does |
+|---|---|
+| 1.1 | Gives your Snowsight user the demo roles (idempotent). Needs `ACCOUNTADMIN`. |
+| 1.2 | Cleans up: drops the lab's temporary table, clears the `$model` variable, makes sure the dbt schedule is suspended, removes old `LAB_TMP_*` scratch objects. It never drops a table, schema or database. |
+| 1.3 | **The scoreboard.** One statement, about 15 seconds: credits left on each resource monitor, AI works, search service `ACTIVE`, search finds the step-up clause, PDF on the stage, 17 chunks, 100,000 transactions, the talk's numbers (2,508 and 2,171), semantic view answers, app and its code exist, dbt project exists, dbt schedule off. Every row must be `PASS`. `WARN` means a number in the talk is out of date. |
+| 1.4 | Persona smoke test: the analyst sees a masked email, the North America analyst sees 3 countries. |
+| 1.5 | Lists leftovers it will not delete (a clone database from the old resilience demo), with the `DROP` commented out. |
+| 1.6 | **Run last.** Suspends all warehouses, so the audience sees them resume. |
+
+**Go if:** every row in 1.3 is `PASS` and both rows in 1.4 start with `PASS`.
+
+**If a row fails**, the detail column says what is wrong. The usual causes: a resource monitor is out of credits (the thresholds assume one dry run plus the talk: raise the quota as in "If something goes wrong live"), the search service is still building (wait, then rerun 1.3), or AI functions are restricted today.
+
+**Also by hand:**
+
+- [ ] Open the Streamlit app once and click a row, so the first load is warm and cell 6.3 has something to show.
+- [ ] Open the architecture diagram and the repo files in the Workspace (see above).
+- [ ] After a dry run, run 1.2 again (and 1.6 last), so you start the real talk clean.
+
+**Between runs during the talk:** every cell in `10` to `60` can be rerun. They only read data or create a temporary table, which `CREATE OR REPLACE` handles. The one thing to avoid mid-talk is `EXECUTE TASK` (cell 1.5 in `10`): it rebuilds the marts and takes a minute or two.
 
 ---
 
@@ -146,7 +159,7 @@ This is the core. Go slowly, and keep the diagram's dashed box in mind: **stage,
 **Do:**
 
 - **Cell 4.1, the stage.** `DIRECTORY` over `POLICY_DOCS_STAGE`: one 8 KB PDF, a fictional four-page fraud policy. "To upload live you would use the Snowsight stage UI. `PUT` does not run in a worksheet, and the file is already there." (Show the UI path if you want the audience to see an upload: Catalog, FINTECH_PROD, GOLD, Stages, `POLICY_DOCS_STAGE`, + Files.)
-- **Cell 4.2, parse.** `AI_PARSE_DOCUMENT` in `LAYOUT` mode returns the text with headings and tables as markdown. Show the preview. Say: "One function call. It replaces the OCR service you would otherwise run." (Footnote, only if asked: the older `SNOWFLAKE.CORTEX.PARSE_DOCUMENT` is blocked on new accounts, and `AI_PARSE_DOCUMENT` is the replacement.) The result goes into a temporary table, so nothing is left behind.
+- **Cell 4.2, parse.** `AI_PARSE_DOCUMENT` in `LAYOUT` mode returns the text with headings and tables as markdown. Show the preview. It takes about 30 seconds on a cold run and about 7 seconds when warm: run the dry run so the demo is warm, and talk through the step while it runs. The cell also strips the running page header and footer, as the production script does. Say: "One function call. It replaces the OCR service you would otherwise run." (Footnote, only if asked: the older `SNOWFLAKE.CORTEX.PARSE_DOCUMENT` is blocked on new accounts, and `AI_PARSE_DOCUMENT` is the replacement.) The result goes into a temporary table, so nothing is left behind.
 - **Cell 4.3, chunk.** `SPLIT_TEXT_RECURSIVE_CHARACTER`, `markdown` format, 600 characters, 100 overlap. Each chunk is mostly one to three clauses, because the splitter cuts on the headings first.
 - **Cell 4.4, lab.** Same text with 1,500-character chunks, then 600. Ask the room: "Which would you pick, and what does it change for retrieval?" Bigger chunks mean fewer, longer hits that dilute the match; smaller chunks mean tighter hits that can lose context. The right size depends on how the document is structured.
 - **Cell 4.5.** What is actually indexed: `POLICY_CHUNKS`, 17 rows. Mention that it was loaded with `INSERT OVERWRITE` and has change tracking on, so the search service keeps following the same table.
@@ -170,11 +183,11 @@ This is the core. Go slowly, and keep the diagram's dashed box in mind: **stage,
 
 - **Cell 5.1, retrieval.** The question is "is step-up authentication required for a 7,000 dollar payment". It never says "clause" or "mandatory". Expect the Step-Up Authentication chunk first (about 0.63 cosine similarity), which holds clause 4.1: every transaction above USD 5,000. Say: "Each hit carries the chunk id, so an answer can be traced back to the PDF." Note that the service ranks with a hybrid of vector and keyword signals, so the order is not always by this one score.
 - **Cell 5.2.** "Buying electronics abroad while identity verification is still pending": the wording differs from the PDF on purpose, and the match is semantic.
-- **Cell 5.3 then 5.4, the lab that shaped the app.** First, one long query describing a whole transaction. Then four small questions, one per facet (limits, step-up, merchant category, risk), merged. Say:
+- **Cell 5.3 then 5.4, the lab that shaped the app.** First, one long query describing a whole transaction. Then four small questions, one per facet (limits, step-up, merchant category, risk), merged into one result (in the worksheet each facet is its own `SELECT`, because `SEARCH_PREVIEW` needs a constant query string; the app loops in Python). Say:
 
 > "One long query tends to be dominated by one facet. In testing it missed the step-up clause. Embeddings do not know that 7,143 is above 5,000, so the app asks one small question per facet and merges the results. That is a retrieval design decision, and it is the same thing the Streamlit app does."
 
-- **Cell 5.5, generation.** `AI_COMPLETE` with a prompt that contains only the retrieved clauses plus the question, and the instruction to cite clause numbers and say so if the clauses do not answer. Read the answer and point at the cited clauses. **Lab:** change the `$model` value (for example to `claude-sonnet-4-5` or `mistral-large2`) and rerun. Model availability depends on the account's region.
+- **Cell 5.5, generation.** `AI_COMPLETE` with a prompt that contains only the retrieved clauses plus the question, and the instruction to cite clause numbers and say so if the clauses do not answer. Read the answer and point at the cited clauses. **Notice what it leaves out:** in the 11 December check the answer cited clauses 3.1 and 5.2 and said the transaction needs manual review, but it did not mention clause 4.1 (step-up above USD 5,000). The context came from one long query, the same weakness as cell 5.3. Use it as the bridge to the app: "this is why the app searches per facet." Models vary run to run, so check what yours says. **Lab:** change the `$model` value (for example to `claude-sonnet-4-5` or `mistral-large2`) and rerun. Model availability depends on the account's region.
 - **Cell 5.6, the abstention test.** Ask something the PDF does not cover (a cryptocurrency withdrawal limit). The retrieval returns the closest chunks anyway, because search always returns something. Watch whether the model says the clauses do not answer it, or invents a rule. Say what you see, even if it is not what you hoped.
 
 **Say:**
@@ -265,10 +278,21 @@ After the talk, run `90_reset.sql` to remove the role grants.
 
 ## What has and has not been checked
 
-Checked on 2026-12-10 by running the cells read-only as the admin user:
+Checked on 2026-12-11 by running every cell of `01` to `60` read-only as the admin user (all the demo roles are granted to it), after the quota raise:
 
-- Cells 0.2 (`SHOW WAREHOUSES`), 0.3, 0.5, 0.6, 1.1, 1.2, 1.4 and 2.1 ran. Cell 0.3 returned text, so AI functions work today.
-- The semantic view and the search service exist. The PDF is on the stage (8,405 bytes), `POLICY_CHUNKS` has 17 rows and `FCT_TRANSACTIONS` has 100,000. Cell 1.4 returned MASS_MARKET 2,508 and AFFLUENT 1,119 as its first two rows.
-- Cell 0.4's `SHOW CORTEX SEARCH SERVICES` failed once because of a trailing comment on the same line. The comment was moved and the cell was not rerun, but the same `SHOW` ran fine in a separate check.
+- `01`: the scoreboard returned 18 rows, all `PASS`. The persona smoke test passed (analyst sees a masked email, the North America analyst sees 3 countries). Cell 1.6 left all warehouses suspended.
+- `20`: the engineer sees clear text, the analyst sees masked values (`j***@example.net`, `***-**-0107`), the North America analyst sees only its countries.
+- `30`: `SHOW SEMANTIC DIMENSIONS` and `METRICS` work. The naive HIGH-only query returns MASS_MARKET 2,171 and AFFLUENT 979. The semantic view returns MASS_MARKET 2,508 and AFFLUENT 1,119.
+- `40`: parse, chunk preview (17 chunks, same as the table), chunk-size lab (1,500 characters gives 6 or 7 chunks of about 1,200 to 1,350 characters, 600 gives 17 of about 470), the chunk table and the service description all run. `AI_PARSE_DOCUMENT` took about 30 seconds cold and about 7 seconds warm.
+- `50`: all cells run. The step-up question returns clause 4.1 first (cosine 0.63). The grounded answer cites clauses 3.1 and 5.2 and omits 4.1, because its context comes from one long query (cell 5.3 shows the same miss: the step-up chunks 008 and 009 are not in its top 3, and the facet version in 5.4 finds them at 0.69 and 0.63). The abstention question ("cryptocurrency withdrawals") got "The policy clauses do not mention cryptocurrency withdrawals." from `llama3.1-70b`, one run.
+- `60`: grants, stage listing and the app role's masked card numbers work. Cell 6.3 returned no rows because the app had not been opened in the last hour: open it first.
 
-**Not run** (so treat them as untested until you rehearse them): cells 0.2's `SHOW RESOURCE MONITORS` (added afterwards, but I did run an equivalent `SHOW`, which is where the 12.57 of 12 figure comes from), 1.3 (its query was rewritten), 2.2, 2.3, and everything in `30`, `40`, `50` and `60`, plus the Cortex Analyst chat. The analyst-persona cells could not run because `WH_ANALYTICS_L` is blocked by its resource monitor (12.57 of 12 credits used), and I stopped running queries when the account monitor `RM_ACCOUNT` showed 24.14 of 25 credits used. The same statements, or close variants, were run on 2026-12-04 (semantic view queries, `SEARCH_PREVIEW`, `AI_COMPLETE`, and the app), but the new variants in `30` to `60` (for example `SHOW SEMANTIC DIMENSIONS`, the lateral `SEARCH_PREVIEW` in cell 5.4, and the query-history filter in cell 6.3) have not been executed. The expected numbers in this script come from earlier verified runs and from last week's benchmark, not from today.
+**Bugs found and fixed while checking:** `SEARCH_PREVIEW` needs a constant query string, so cell 5.4 is four `SELECT`s joined with `UNION ALL`, not a lateral join. Cell 4.2 now strips the page header and footer, so the preview has 17 chunks, not 18. Trailing comments after a semicolon were moved onto their own lines.
+
+**Not checked:**
+
+- The Cortex Analyst chat in the UI (cell 3.5).
+- The Streamlit app itself: I did not open it today, so the figures quoted in segment 6 (KPI cards and the $7,143 transaction) come from the 4 December run.
+- Cell 1.5 of `10` (`EXECUTE TASK`), which rebuilds the marts.
+- The abstention result is one run of one model: other models may behave differently.
+- Everything was run as the admin user through the Python connector, not in Snowsight itself. Snowsight's statement splitting and its default of secondary roles on can differ, which is why the sheets start with `USE SECONDARY ROLES NONE`. Rehearse once in Snowsight.
