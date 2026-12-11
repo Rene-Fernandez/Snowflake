@@ -61,7 +61,7 @@ variable "git_allowed_prefix" {
 variable "finops_account_credit_quota" {
   description = "Monthly credit quota of the account-level resource monitor RM_ACCOUNT."
   type        = number
-  default     = 25
+  default     = 40
 }
 
 variable "finops_notify_users" {
