@@ -7,7 +7,7 @@ DBT := $(if $(wildcard .venv/bin/dbt),.venv/bin/dbt,dbt)
 DBT_ARGS = --project-dir dbt_project --profiles-dir dbt_project
 PY := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan tf-streamlit-bootstrap-plan tf-streamlit-bootstrap-apply tf-apply streamlit-check streamlit-deploy cortex-setup rag-setup
+.PHONY: help setup check dbt-debug dbt-parse dbt-run dbt-test tf-validate tf-plan tf-bootstrap-plan tf-streamlit-bootstrap-plan tf-streamlit-bootstrap-apply tf-apply streamlit-check streamlit-deploy dbt-ops-deploy cortex-setup rag-setup
 
 help:
 	@grep -E '^[a-z-]+:' Makefile | cut -d: -f1 | sed 's/^/make /'
@@ -73,7 +73,7 @@ tf-apply:
 
 # Syntax-check the Streamlit app and its environment file (no Snowflake needed).
 streamlit-check:
-	$(PY) -m py_compile streamlit/fraud_detection_app.py
+	$(PY) -m py_compile streamlit/fraud_detection_app.py streamlit/dbt_ops_app.py
 	$(PY) -c "import yaml; yaml.safe_load(open('streamlit/environment.yml')); print('environment.yml ok')"
 
 # Upload the app files to the stage that terraform/streamlit.tf creates. Runs as
@@ -83,6 +83,14 @@ streamlit-deploy: streamlit-check
 	  snow stage copy "$$f" @FINTECH_PROD.GOLD.STREAMLIT_STAGE --overwrite -x \
 	    --account "$$SNOWFLAKE_ACCOUNT" --user "$$SNOWFLAKE_ADMIN" --authenticator SNOWFLAKE_JWT \
 	    --private-key-file "$$SNOWFLAKE_PV_ADMIN_KEY_PATH" --role RL_STREAMLIT_APP --warehouse WH_ANALYTICS_L || exit 1; \
+	done
+
+# Upload the dbt Ops board (terraform/dbt_ops.tf creates its stage and app object).
+dbt-ops-deploy: streamlit-check
+	$(LOAD_ENV); for f in streamlit/dbt_ops_app.py streamlit/environment.yml; do \
+	  snow stage copy "$$f" @FINTECH_PROD.GOLD.DBT_OPS_STAGE --overwrite -x \
+	    --account "$$SNOWFLAKE_ACCOUNT" --user "$$SNOWFLAKE_ADMIN" --authenticator SNOWFLAKE_JWT \
+	    --private-key-file "$$SNOWFLAKE_PV_ADMIN_KEY_PATH" --role RL_STREAMLIT_APP --warehouse WH_INGESTION_XS || exit 1; \
 	done
 
 # Create the Cortex semantic view and run the sample queries (needs
